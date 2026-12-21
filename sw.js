@@ -1,5 +1,5 @@
 // Service worker: guarda os arquivos do app para abrir sem internet. Prefixo próprio (vis-); apaga os vbbf- do endereço antigo. Não mexe nos caches do app de entrega de CFF.
-const VERSAO = 'vis-v13';
+const VERSAO = 'vis-v14';
 const MANUAIS = [1, 2, 3, 4].map(i => 'manuais/guia-' + i + '.jpg').concat([1, 2, 3, 4, 5, 6].map(i => 'manuais/manual-' + i + '.jpg'));
 const ARQUIVOS = ['./', 'index.html', 'config.js', 'manifest.webmanifest', 'logo-bbf.png', 'icone-vistorias-192.png', 'icone-vistorias-512.png', 'icone-vistorias-apple.png',
   'vendor/jspdf.umd.min.js', 'vendor/jspdf.plugin.autotable.min.js', 'vendor/xlsx.full.min.js', ...MANUAIS];
