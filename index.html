@@ -41,6 +41,8 @@ main{padding:16px max(16px,3vw) 96px;max-width:1240px;margin:0 auto}
 .btn:disabled{opacity:.45}
 .instala{display:flex;gap:10px;align-items:center;margin:10px auto 0;max-width:980px;padding:10px 12px;border-radius:12px;background:var(--soft);border:1px solid var(--line)}
 .instala[hidden]{display:none}
+body.leitura [data-a=addplano],body.leitura [data-a=delplano]{display:none!important}
+body.leitura tr.cl[data-a=editplano]{cursor:default}
 .instala img{width:44px;height:44px;border-radius:10px;flex:none}
 .instala .tx{flex:1;font-size:14px;line-height:1.35}
 .instala .x{background:none;border:0;font-size:22px;color:inherit;opacity:.6;padding:4px 8px;min-height:40px}
@@ -421,9 +423,10 @@ async function baixarFoto(caminho) {
 }
 
 // ---------- estado da tela
-const gestor = () => ['gestao', 'master'].includes(A?.papel);
+const gestor = () => ['gestao', 'master', 'analista'].includes(A?.papel); // entra na gestão e vê os dados de todos
+const opera = () => ['gestao', 'master'].includes(A?.papel); // planeja agenda, trata NCs, faz vistoria
 const me = () => EX[S?.user] || {id: A?.user, nome: A?.nome || '', papel: A?.papel || 'fiscal'};
-const modo = () => gestor() ? (S.modo || 'gestao') : 'campo';
+const modo = () => !gestor() ? 'campo' : !opera() ? 'gestao' : (S.modo || 'gestao');
 let W = null; // assistente de visita do fiscal
 let fTab = 'agenda';
 let gTab = 'painel';
@@ -609,8 +612,9 @@ async function sair() {
 }
 function cabecalho() {
   const e = $('eu'); e.hidden = false;
-  const u = me(); const pap = u.papel === 'master' ? 'Usuário master' : u.papel === 'gestao' ? 'Gestão' : 'Fiscal';
-  e.innerHTML = `<span>${esc(u.nome)} · ${pap}</span>${gestor() ? `<button type="button" data-a="modo">${modo() === 'campo' ? 'Ir para a gestão' : 'Fazer vistoria'}</button>` : ''}<button type="button" data-a="sair">Sair</button>`;
+  const u = me(); const pap = PAPEL[u.papel] || 'Fiscal';
+  document.body.classList.toggle('leitura', gestor() && !opera());
+  e.innerHTML = `<span>${esc(u.nome)} · ${pap}</span>${opera() ? `<button type="button" data-a="modo">${modo() === 'campo' ? 'Ir para a gestão' : 'Fazer vistoria'}</button>` : ''}<button type="button" data-a="sair">Sair</button>`;
 }
 
 // ---------- render geral
@@ -1009,7 +1013,8 @@ function ncDlg() {
   <label class="l" for="ncF">Data de conclusão</label><input type="date" id="ncF" max="${hoje()}" min="${n.v.data}" value="${esc(val('ncF', s.fim || hoje()))}">
   <label class="l" for="ncE">Evidências</label><textarea id="ncE" rows="3" maxlength="1000" placeholder="Explique como foi comprovado que está resolvido (ex.: conferido na visita de 20/12, caixas levadas ao ponto de coleta)">${esc(val('ncE', s.evid || ''))}</textarea>` : ''}
   <p class="erro" id="ncErr" role="alert"></p>
-  <button class="btn" style="margin-top:12px;width:100%" data-a="ncSalva">${res ? 'Concluir não conformidade' : 'Salvar plano de ação'}</button>`;
+  ${opera() ? `<button class="btn" style="margin-top:12px;width:100%" data-a="ncSalva">${res ? 'Concluir não conformidade' : 'Salvar plano de ação'}</button>` : '<p class="mut" style="margin:12px 0 0">Gestor analítico: só consulta. Quem altera o plano de ação é o gestor da operação.</p>'}`;
+  if (!opera()) $('dlgIn').querySelectorAll('input,select,textarea').forEach(x => x.disabled = true);
 }
 async function ncSalva(b) {
   const {n, id} = NCE, err = m => { $('ncErr').textContent = m; };
@@ -1032,12 +1037,12 @@ function cadHTML(u) {
   const q = (S.view.cq || '').toLowerCase();
   const l = F.filter(f => !q || f.nome.toLowerCase().includes(q) || f.polo.toLowerCase().includes(q) || f.arr.join(' ').toLowerCase().includes(q));
   return `<div class="dash" style="margin-top:0;grid-template-columns:minmax(0,2fr) minmax(0,1fr)">
-  <div><div class="row" style="margin-bottom:10px"><h2 class="grow" style="font-size:26px">Fazendas e parcelas</h2><input type="search" id="cq" style="max-width:280px" placeholder="Buscar" value="${esc(S.view.cq || '')}">${['master', 'gestao'].includes(u.papel) ? '<button class="btn sm" data-a="fzEd">+ Fazenda</button>' : ''}</div>
-  <div class="card scroll" style="padding:4px 8px"><table class="stack"><thead><tr><th>Fazenda</th><th>Polo</th><th>Situação</th><th>Parcelas</th><th>Arrendatário(s)</th>${["master", "gestao"].includes(u.papel) ? "<th></th>" : ""}</tr></thead><tbody>
-  ${l.map(f => `<tr${['master', 'gestao'].includes(u.papel) ? ` class="cl" data-a="fzEd" data-v="${esc(f.id)}" title="Toque para editar"` : ''}><td><b>${esc(f.nome)}</b><div class="mut">${esc(f.id)} · ${f.area} ha</div></td><td>${esc(f.polo)}</td><td>${esc(f.st || 'A definir')}<div class="mut">${esc(f.op || '')}</div></td><td>${parc(f).length}</td><td>${f.arr.length ? f.arr.map(esc).join('<br>') : '<span class="mut">sem cadastro</span>'}</td>${["master", "gestao"].includes(u.papel) ? `<td><button class="btn alt sm" data-a="fzEd" data-v="${esc(f.id)}">Editar</button></td>` : ""}</tr>`).join('')}
+  <div><div class="row" style="margin-bottom:10px"><h2 class="grow" style="font-size:26px">Fazendas e parcelas</h2><input type="search" id="cq" style="max-width:280px" placeholder="Buscar" value="${esc(S.view.cq || '')}">${opera() ? '<button class="btn sm" data-a="fzEd">+ Fazenda</button>' : ''}</div>
+  <div class="card scroll" style="padding:4px 8px"><table class="stack"><thead><tr><th>Fazenda</th><th>Polo</th><th>Situação</th><th>Parcelas</th><th>Arrendatário(s)</th>${opera() ? "<th></th>" : ""}</tr></thead><tbody>
+  ${l.map(f => `<tr${opera() ? ` class="cl" data-a="fzEd" data-v="${esc(f.id)}" title="Toque para editar"` : ''}><td><b>${esc(f.nome)}</b><div class="mut">${esc(f.id)} · ${f.area} ha</div></td><td>${esc(f.polo)}</td><td>${esc(f.st || 'A definir')}<div class="mut">${esc(f.op || '')}</div></td><td>${parc(f).length}</td><td>${f.arr.length ? f.arr.map(esc).join('<br>') : '<span class="mut">sem cadastro</span>'}</td>${opera() ? `<td><button class="btn alt sm" data-a="fzEd" data-v="${esc(f.id)}">Editar</button></td>` : ""}</tr>`).join('')}
   </tbody></table></div></div>
-  <div>${equipeHTML(u)}
-  <div class="card mut">Fazendas e parcelas: planilha de status das fazendas. Arrendatários: planilha de estimativas. ${['master', 'gestao'].includes(u.papel) ? 'Toque numa fazenda para editar nome, polo, área, coordenadas, arrendatários e parcelas. As mudanças chegam aos celulares em até 6 horas, ou na hora em que a pessoa tocar no botão de sinal no topo da tela.' : 'Para corrigir o cadastro, fale com a gestão.'}</div></div></div>`;
+  <div>${opera() ? equipeHTML(u) : `<h2 style="font-size:26px;margin:0 0 10px">Equipe</h2><div class="card">${EQ.filter(e => e.ativo !== false).map(e => `<div class="row q"><b class="grow">${esc(e.nome)}</b><span class="tag">${PAPEL[e.papel] || e.papel}</span></div>`).join("")}</div>`}
+  <div class="card mut">Fazendas e parcelas: planilha de status das fazendas. Arrendatários: planilha de estimativas. ${opera() ? 'Toque numa fazenda para editar nome, polo, área, coordenadas, arrendatários e parcelas. As mudanças chegam aos celulares em até 6 horas, ou na hora em que a pessoa tocar no botão de sinal no topo da tela.' : 'Para corrigir o cadastro, fale com a gestão.'}</div></div></div>`;
 }
 // ---------- cadastro de fazendas (só o master, com sinal)
 const sepParc = t => [...new Set(String(t || '').toUpperCase().split(/[\s,;|]+/).map(x => x.trim()).filter(Boolean))];
@@ -1105,7 +1110,7 @@ async function fzSalva(id, b) {
 }
 // ---------- equipe e acessos (só com sinal)
 let EQV = null;
-const PAPEL = {master: 'Usuário master', gestao: 'Gestão', fiscal: 'Fiscal'};
+const PAPEL = {master: 'Usuário master', gestao: 'Gestor da operação', analista: 'Gestor analítico', fiscal: 'Fiscal'};
 async function carregaEquipe() { EQV = 'carregando'; try { EQV = await rest('POST', 'rpc/listar_equipe', {}); } catch (e) { console.error(e); EQV = 'erro'; } if (gTab === 'cad' && modo() === 'gestao') atualiza(); }
 function equipeHTML(u) {
   if (EQV === null && online()) carregaEquipe();
@@ -1120,7 +1125,7 @@ const campoSenha = (id, rot) => `<label class="l" for="${id}">${rot}</label><inp
 function eqNova() {
   $('dlgIn').innerHTML = `<h2 style="font-size:22px">Nova pessoa na equipe</h2><p class="mut">O nome aparece na lista da tela de entrada. Passe a senha para a pessoa. Se ela esquecer, use <b>Editar</b> na lista da equipe.</p>
   <label class="l" for="eqNome">Nome</label><input type="text" id="eqNome" autocomplete="off">
-  <label class="l" for="eqPap">Papel</label><select class="f" id="eqPap"><option value="fiscal">Fiscal (faz as vistorias)</option><option value="gestao">Gestão (vê tudo, planeja a agenda)</option>${me().papel === 'master' ? '<option value="master">Usuário master</option>' : ''}</select>
+  <label class="l" for="eqPap">Papel</label><select class="f" id="eqPap"><option value="fiscal">Fiscal (faz as vistorias)</option><option value="gestao">Gestor da operação (vê tudo, planeja a agenda, trata NCs)</option><option value="analista">Gestor analítico (só consulta os dados e relatórios)</option>${me().papel === 'master' ? '<option value="master">Usuário master</option>' : ''}</select>
   ${campoSenha('eqSen', 'Senha (4 a 30 caracteres, sem espaço)')}
   <div id="eqErro" class="erro" role="alert"></div>
   <div class="row" style="margin-top:16px"><button class="btn grow" data-a="eqCriar">Cadastrar</button><button class="btn alt" data-a="fecha">Cancelar</button></div>`;
@@ -1513,6 +1518,8 @@ document.addEventListener('click', async e => {
   if (im) { const l = [...im.closest('.thumbs, .rpf').querySelectorAll('img')]; abrirFoto(l.map(x => x.dataset.st || x.src), l.indexOf(im)); return; }
   const b = e.target.closest('[data-a]'); if (!b || b.tagName === 'SELECT' || b.tagName === 'INPUT') return;
   const a = b.dataset.a, v = b.dataset.v;
+  // gestor analítico só consulta: nada de agenda, vistoria, plano de ação ou cadastros
+  if (gestor() && !opera() && ['modo', 'eqNova', 'eqEd', 'eqAtivo', 'eqCriar', 'eqSalva', 'eqSenha', 'ncSalva', 'addplano', 'editplano', 'salvaplano', 'delplano', 'fzEd', 'fzSalva'].includes(a)) return;
   if (a === 'ftab') { fTab = v; if (v === 'ajuda') MAN = null; render(); }
   else if (a === 'manAbre') { MAN = v; render(); scrollTo(0, 0); }
   else if (a === 'manVolta') { MAN = null; render(); scrollTo(0, 0); }
