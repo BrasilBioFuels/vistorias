@@ -564,7 +564,7 @@ function renderLogin() {
     const lista = N && N.nomes ? N.nomes : null;
     h = `<h2 style="font-size:26px">Entrar</h2>` + (!lista ? `<p class="mut">${N === 'erro' ? 'Não foi possível buscar a lista de nomes. Verifique o sinal.' : 'Buscando a lista de nomes…'}</p>${N === 'erro' ? '<button class="btn alt" style="width:100%" data-a="lgNomes">Tentar de novo</button>' : ''}`
       : `<form id="lgForm"><label class="l" for="lnome">Seu nome</label><select class="f" id="lnome" required><option value="">Escolha seu nome…</option>${lista.map(p => `<option value="${esc(p.user_id)}" ${p.user_id === LG.uid ? 'selected' : ''}>${esc(p.nome)}</option>`).join('')}</select>
-      ${(() => { const sel = lista.find(p => p.user_id === LG.uid); return sel && sel.nova ? `<p class="mut" style="margin:10px 0 0"><b>Primeiro acesso.</b> Digite a senha que a gestão passou para você. Ela fica gravada e não muda.</p>${senha('lsen', 'Senha', 'new-password')}${senha('lsen2', 'Repita a senha', 'new-password')}` : senha('lsen', 'Senha', 'current-password'); })()}
+      ${(() => { const sel = lista.find(p => p.user_id === LG.uid); return sel && sel.nova ? `<p class="mut" style="margin:10px 0 0"><b>Primeiro acesso.</b> Digite a senha que a gestão passou para você. Ela fica gravada e não muda. O usuário master pode consultar esta senha: não use a mesma do banco ou do e-mail.</p>${senha('lsen', 'Senha', 'new-password')}${senha('lsen2', 'Repita a senha', 'new-password')}` : senha('lsen', 'Senha', 'current-password'); })()}
       <button class="btn" style="width:100%;margin-top:16px" type="submit">Entrar</button></form>
       <p class="mut" style="margin:10px 0 0">Esqueceu a senha ou seu nome não aparece? Fale com a gestão.</p>`);
   } else if (P === 'primeiro') h = `<h2 style="font-size:26px">Configuração inicial</h2><p class="mut">Só na primeira vez, para cadastrar o usuário master. Depois disso o master cadastra a equipe pelo app.</p><form id="lgForm">
@@ -1119,11 +1119,11 @@ function equipeHTML(u) {
   return `<div class="row" style="margin-bottom:10px"><h2 class="grow" style="font-size:26px">Equipe</h2><button class="btn sm" data-a="eqNova">+ Pessoa</button></div>
   <div class="card">${!l ? `<p class="mut">${EQV === 'erro' || !online() ? 'A lista de acessos precisa de sinal. <button class="btn alt sm" data-a="eqRecarrega">Tentar de novo</button>' : 'Carregando…'}</p>` + EQ.map(e => `<div class="row q"><b class="grow">${esc(e.nome)}</b><span class="tag">${PAPEL[e.papel]}</span></div>`).join('')
     : l.map(e => `<div class="q"><div class="row"><b class="grow">${esc(e.nome)}</b><span class="tag">${PAPEL[e.papel]}</span></div><div class="row" style="margin-top:6px"><span class="grow"></span>${st(e)}</div>
-      <div class="row" style="margin-top:8px">${u.papel === "master" || e.papel === "fiscal" ? `<button class="btn sm" data-a="eqEd" data-v="${e.user_id}">Editar</button>` : ""}${u.papel === 'master' && e.user_id !== A.user ? `<button class="btn alt sm" data-a="eqAtivo" data-v="${e.user_id}" data-ativo="${e.ativo ? 0 : 1}">${e.ativo ? 'Desativar' : 'Reativar'}</button>` : ''}</div></div>`).join('')}</div>`;
+      <div class="row" style="margin-top:8px">${u.papel === "master" || e.papel === "fiscal" ? `<button class="btn sm" data-a="eqEd" data-v="${e.user_id}">Editar</button>` : ""}${u.papel === 'master' && e.senha_em ? `<button class="btn alt sm" data-a="eqVer" data-v="${e.user_id}">Ver senha</button>` : ''}${u.papel === 'master' && e.user_id !== A.user ? `<button class="btn alt sm" data-a="eqAtivo" data-v="${e.user_id}" data-ativo="${e.ativo ? 0 : 1}">${e.ativo ? 'Desativar' : 'Reativar'}</button>` : ''}</div></div>`).join('')}</div>`;
 }
 const campoSenha = (id, rot) => `<label class="l" for="${id}">${rot}</label><input type="text" id="${id}" maxlength="30" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">`;
 function eqNova() {
-  $('dlgIn').innerHTML = `<h2 style="font-size:22px">Nova pessoa na equipe</h2><p class="mut">O nome aparece na lista da tela de entrada. Passe a senha para a pessoa. Se ela esquecer, use <b>Editar</b> na lista da equipe.</p>
+  $('dlgIn').innerHTML = `<h2 style="font-size:22px">Nova pessoa na equipe</h2><p class="mut">O nome aparece na lista da tela de entrada. Passe a senha para a pessoa. Se ela esquecer, use <b>Editar</b> na lista da equipe. O usuário master pode consultar a senha.</p>
   <label class="l" for="eqNome">Nome</label><input type="text" id="eqNome" autocomplete="off">
   <label class="l" for="eqPap">Papel</label><select class="f" id="eqPap"><option value="fiscal">Fiscal (faz as vistorias)</option><option value="gestao">Gestor da operação (vê tudo, planeja a agenda, trata NCs)</option><option value="analista">Gestor analítico (só consulta os dados e relatórios)</option>${me().papel === 'master' ? '<option value="master">Usuário master</option>' : ''}</select>
   ${campoSenha('eqSen', 'Senha (4 a 30 caracteres, sem espaço)')}
@@ -1189,12 +1189,26 @@ async function eqSenha(id, modo, b) {
   $('dlg').close(); toast(modo === 'definir' ? 'Senha nova gravada. Passe para ' + e.nome + '.' : e.nome + ' vai criar a senha no próximo acesso.'); EQV = null; render();
 }
 
+// ver senha: só o master; o servidor confere e registra cada consulta
+async function eqVer(id, b) {
+  const e = (Array.isArray(EQV) ? EQV : []).find(x => x.user_id === id); if (!e || me().papel !== 'master') return;
+  if (!online()) { toast('Ver senha precisa de sinal.'); return; }
+  b.disabled = true; const j = await funcao('acessos', {acao: 'ver_senha', user_id: id}, true); b.disabled = false;
+  const sem = j.erro === 'sem_copia';
+  if (j.status !== 200 && !sem) { toast(erroTxt(j)); return; }
+  $('dlgIn').innerHTML = `<div class="qhead"><h2 style="font-size:22px">Senha de ${esc(e.nome)}</h2><button class="btn alt sm" data-a="fecha">Fechar</button></div>
+  ${sem ? `<p>Esta senha foi gravada antes do “Ver senha” e não pode ser recuperada. Defina a senha de novo (pode ser a mesma) e ela passa a aparecer aqui.</p><button class="btn" style="width:100%" data-a="eqEd" data-v="${id}">Definir a senha</button>`
+    : `<p id="eqSenhaVista" style="font:700 32px ui-monospace,Consolas,monospace;margin:14px 0;padding:14px;text-align:center;background:var(--soft);border-radius:12px;user-select:all;overflow-wrap:anywhere">${esc(j.senha)}</p>
+  <p class="mut" style="margin:0">Gravada em ${new Date(j.em).toLocaleDateString('pt-BR')}. Esta consulta ficou registrada. Passe a senha só para a própria pessoa.</p>`}`;
+  $('dlg').classList.remove('wide'); if (!$('dlg').open) $('dlg').showModal();
+}
+
 // ---------- foto ampliada
 let FV = {l: [], i: 0};
 function abrirFoto(l, i) { FV = {l, i: Math.max(0, i)}; mostraFoto(); const d = $('fv'); if (!d.open) d.showModal(); }
 function mostraFoto() { const i = FV.i; $('fvImg').src = String(FV.l[i]).startsWith('st:') ? VAZIO : FV.l[i]; fotoDe(FV.l[i]).then(d => { if (d && FV.i === i) $('fvImg').src = d; }); $('fvImg').alt = 'Foto ' + (FV.i + 1) + ' de ' + FV.l.length; $('fvN').textContent = (FV.i + 1) + ' de ' + FV.l.length; $('fvPrev').hidden = $('fvNext').hidden = FV.l.length < 2; }
 const passaFoto = d => { FV.i = (FV.i + d + FV.l.length) % FV.l.length; mostraFoto(); };
-$('dlg').addEventListener('close', () => { $('dlg').classList.remove('wide'); if (RV) { RV = null; render(); } });
+$('dlg').addEventListener('close', () => { $('eqSenhaVista')?.remove(); $('dlg').classList.remove('wide'); if (RV) { RV = null; render(); } });
 $('fvPrev').addEventListener('click', () => passaFoto(-1));
 $('fvNext').addEventListener('click', () => passaFoto(1));
 $('fvX').addEventListener('click', () => $('fv').close());
@@ -1519,7 +1533,7 @@ document.addEventListener('click', async e => {
   const b = e.target.closest('[data-a]'); if (!b || b.tagName === 'SELECT' || b.tagName === 'INPUT') return;
   const a = b.dataset.a, v = b.dataset.v;
   // gestor analítico só consulta: nada de agenda, vistoria, plano de ação ou cadastros
-  if (gestor() && !opera() && ['modo', 'eqNova', 'eqEd', 'eqAtivo', 'eqCriar', 'eqSalva', 'eqSenha', 'ncSalva', 'addplano', 'editplano', 'salvaplano', 'delplano', 'fzEd', 'fzSalva'].includes(a)) return;
+  if (gestor() && !opera() && ['modo', 'eqNova', 'eqEd', 'eqAtivo', 'eqCriar', 'eqSalva', 'eqSenha', 'eqVer', 'ncSalva', 'addplano', 'editplano', 'salvaplano', 'delplano', 'fzEd', 'fzSalva'].includes(a)) return;
   if (a === 'ftab') { fTab = v; if (v === 'ajuda') MAN = null; render(); }
   else if (a === 'manAbre') { MAN = v; render(); scrollTo(0, 0); }
   else if (a === 'manVolta') { MAN = null; render(); scrollTo(0, 0); }
@@ -1535,6 +1549,7 @@ document.addEventListener('click', async e => {
   else if (a === "ncEd") ncEd(v);
   else if (a === "ncSalva") ncSalva(b);
   else if (a === "eqSenha") eqSenha(v, b.dataset.modo, b);
+  else if (a === 'eqVer') eqVer(v, b);
   else if (a === 'eqAtivo') eqAtivo(v, b.dataset.ativo === '1', b);
   else if (a === 'eqRecarrega') { EQV = null; render(); }
   else if (a === 'gtab') { gTab = v; render(); }
