@@ -161,7 +161,14 @@ canvas.sig{width:100%;height:150px;background:#fff;border:1px solid var(--line);
 .dash{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:16px;margin-top:16px}
 @media(max-width:860px){.dash{grid-template-columns:minmax(0,1fr)}}
 .mapw{background:var(--palm);border-radius:16px;padding:12px;color:#fff}
-.mapw svg{width:100%;height:auto;display:block;border-radius:10px;margin-top:8px;background:#1d3a26}
+.mptopo{gap:8px}.mptopo b{font-family:Archivo;flex:1 0 100%}.mptopo #mpSel{margin-left:auto;flex:1 1 120px}.mapa path:focus{outline:none}.mapa path:focus-visible{outline:none}.mptopo select.f{width:auto;max-width:190px;padding:6px 10px;min-height:40px;font-size:14px;color:var(--ink)}
+#mpBox{margin-top:8px;border-radius:10px;overflow:hidden;background:#1d3a26;position:relative;z-index:0;isolation:isolate}
+.mapa{width:100%;height:100%;background:#1d3a26;font:12px/1.35 Inter,system-ui,sans-serif}
+#mpLeg{font-size:13px;gap:6px 14px;margin-top:8px}#mpNota{font-size:13px;margin-top:4px}#mpNota:empty{display:none}
+.mplk{background:none;border:0;color:#fff;text-decoration:underline;padding:4px;min-height:32px}
+.leaflet-nomes-pane span{position:absolute;transform:translate(-50%,-50%);white-space:nowrap;color:#fff;font:600 10px/1.1 Inter,system-ui,sans-serif;text-shadow:0 0 2px #000,0 0 2px #000,0 0 4px #000}
+.leaflet-nomes-pane .polo{font:800 14px/1.1 Archivo,sans-serif;letter-spacing:.03em}.leaflet-nomes-pane .pc{font-size:9.5px}
+.mpvis{display:flex;width:100%;justify-content:space-between;align-items:center;gap:10px;text-align:left;margin-bottom:8px;font-weight:400}.mpvis .tag{flex:none}
 .bars .r{display:grid;grid-template-columns:8em minmax(0,1fr) 3em;gap:8px;align-items:center;margin:6px 0;font-size:14px}
 .bars .r div{height:14px;border-radius:7px;background:var(--soft)}
 .bars .r div i{display:block;height:100%;border-radius:7px;background:var(--palm2)}
@@ -826,23 +833,186 @@ function renderGestao() {
   if (gTab === 'rel') h += relHTML();
   if (gTab === 'cad') h += cadHTML(u);
   $('app').innerHTML = h;
-  if (gTab === "painel") ajustaMapa();
+  if (gTab === "painel") { ajustaMapa(); montaMapa().then(ajustaMapa); }
 }
-// o mapa do painel acompanha a altura da coluna da direita (no celular fica quase quadrado)
-let MAPA_R = 0.66;
-function ajustaMapa() {
-  const w = document.querySelector(".mapw"), sv = w?.querySelector("svg"), lado = w?.nextElementSibling;
-  if (!sv || !sv.clientWidth) return;
-  let r = 0.9;
-  if (lado && getComputedStyle(w.parentElement).gridTemplateColumns.split(" ").length > 1 && lado.lastElementChild) {
-    const top = w.getBoundingClientRect().top, lado_h = lado.lastElementChild.getBoundingClientRect().bottom - lado.getBoundingClientRect().top;
-    const resto = w.lastElementChild.getBoundingClientRect().bottom + 12 - top - sv.getBoundingClientRect().height;
-    r = (lado_h - resto) / sv.clientWidth;
+// ---------- mapa do painel (Leaflet): contorno das fazendas e das parcelas, com zoom e clique
+// Os contornos ficam no cofre privado do Supabase (bucket "mapa"), nunca no código, e uma cópia fica no aparelho.
+const GEO_ARQ = 'fazendas-v1.json';
+let GEO = null, geoP = null, leafP = null, MP = null;
+const carregaLeaflet = () => leafP = leafP || new Promise((ok, no) => {
+  if (window.L?.map) return ok();
+  const c = document.createElement('link'); c.rel = 'stylesheet'; c.href = 'vendor/leaflet.css';
+  const s = document.createElement('script'); s.src = 'vendor/leaflet.js';
+  Promise.all([c, s].map(x => new Promise((o, n) => { x.onload = o; x.onerror = n; }))).then(ok, () => { leafP = null; no(new Error('leaflet')); });
+  document.head.append(c, s);
+});
+const carregaGeo = () => geoP = geoP || (async () => {
+  let t = await idb('kv', 'readonly', s => s.get('geo-' + GEO_ARQ)).catch(() => null);
+  if (!t && online()) {
+    const r = await fetch(SUPA + '/storage/v1/object/authenticated/mapa/' + GEO_ARQ, {headers: {apikey: CHAVE, Authorization: 'Bearer ' + await token()}}).catch(() => null);
+    if (r?.ok) { t = await r.json().catch(() => null); if (t) idb('kv', 'readwrite', s => s.put(t, 'geo-' + GEO_ARQ)).catch(() => {}); }
   }
-  r = Math.max(0.66, Math.min(1.6, r));
-  if (Math.abs(r - MAPA_R) > 0.02) { MAPA_R = r; render(); }
+  if (!t) { geoP = null; return null; }
+  // cada anel vem em diferenças de 0,00001 grau: [longitude, latitude, dlon, dlat, ...]
+  const anel = a => { const o = []; let x = 0, y = 0; for (let i = 0; i < a.length; i += 2) { x += a[i]; y += a[i + 1]; o.push([y / 1e5, x / 1e5]); } return o; };
+  const g = {faz: {}, pai: {}};
+  for (const [id, f] of Object.entries(t)) {
+    g.faz[id] = {g: f.g.map(p => p.map(anel)), c: f.c, j: f.j, p: Object.fromEntries(Object.entries(f.p).map(([n, l]) => [n, l.map(p => p.map(anel))]))};
+    f.j.forEach(x => g.pai[x] = id);
+  }
+  return GEO = g;
+})();
+const COR_IDADE = {v: '#4ade80', a: '#fbbf24', r: '#f87171', x: '#93a098'};
+function dadosMapa() {
+  const t = hoje(), ult = {}, pv = {}, ab = new Set();
+  todasNC().forEach(n => { if (n.s.st !== 'Resolvida') ab.add(n.v.faz + '|' + n.x.p); });
+  enviadas().forEach(v => { if (!ult[v.faz] || ult[v.faz] < v.data) ult[v.faz] = v.data; v.parcelas.forEach(x => ((pv[v.faz] = pv[v.faz] || {})[x.p] = pv[v.faz][x.p] || []).push(v)); });
+  for (const [f, p] of Object.entries(GEO?.pai || {})) if (ult[p] && (!ult[f] || ult[f] < ult[p])) ult[f] = ult[p];
+  const cor = f => { if (!/Produz|Ativa/.test(f.st)) return COR_IDADE.x; const u = ult[f.id]; if (!u) return COR_IDADE.r; const d = (pd(t) - pd(u)) / 864e5; return d <= 7 ? COR_IDADE.v : d <= 21 ? COR_IDADE.a : COR_IDADE.r; };
+  return {ult, pv, ab, cor};
 }
-let mapaT; addEventListener("resize", () => { clearTimeout(mapaT); mapaT = setTimeout(() => { if (document.querySelector(".mapw")) ajustaMapa(); }, 250); });
+const bola = (c, l, oco) => `<span><i style="display:inline-block;width:11px;height:11px;border-radius:3px;${oco ? 'border:1.5px solid ' + c : 'background:' + c}"></i> ${l}</span>`;
+// o mapa é criado uma vez e recolocado a cada redesenho da tela, para não perder o zoom
+async function montaMapa() {
+  if (!$('mpBox')) return;
+  if (!MP) {
+    try { await carregaLeaflet(); } catch (e) { const b = $('mpBox'); if (b) b.innerHTML = '<p style="padding:16px">O mapa precisa de sinal na primeira vez.</p>'; return; }
+    if (!MP) criaMapa();
+  }
+  const b = $('mpBox'); if (!b) return;
+  if (MP.el.parentNode !== b) { b.replaceChildren(MP.el); MP.map.invalidateSize({pan: false}); }
+  if (!MP.visto) { MP.visto = true; mapaTodas(false); }
+  MP.d = dadosMapa(); pintaMapa();
+  if (!GEO && await carregaGeo() && $('mpBox')) { MP.d = dadosMapa(); limpaCamadas(); mapaTodas(false); pintaMapa(); }
+}
+function criaMapa() {
+  const el = document.createElement('div'); el.className = 'mapa';
+  document.body.append(el);
+  const toque = matchMedia('(pointer:coarse)').matches;
+  const map = L.map(el, {zoomAnimation: false, zoomSnap: .25, zoomDelta: 1, minZoom: 7, maxZoom: 18, trackResize: false, scrollWheelZoom: false, dragging: !toque, zoomControl: false, center: [-2.2, -48.4], zoom: 9});
+  map.attributionControl.setPrefix('Leaflet');
+  L.control.zoom({zoomInTitle: 'Aproximar', zoomOutTitle: 'Afastar'}).addTo(map);
+  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {maxZoom: 18, maxNativeZoom: 17, attribution: 'Imagens: Esri, Maxar, Earthstar Geographics'}).addTo(map);
+  const pn = map.createPane('nomes'); pn.style.zIndex = 620; pn.style.pointerEvents = 'none';
+  MP = {el, map, pn, toque, foco: null, base: 0, faz: {}, par: {}, visto: false, d: null};
+  // a roda do mouse só dá zoom depois de clicar no mapa, para não prender a rolagem da página
+  map.on('click', () => { if (!toque) map.scrollWheelZoom.enable(); });
+  el.addEventListener('mouseleave', () => map.scrollWheelZoom.disable());
+  map.on('zoomstart', () => { pn.style.visibility = 'hidden'; });
+  map.on('moveend', () => {
+    // no celular, com o mapa inteiro à vista, o dedo rola a página; depois de aproximar, arrasta o mapa
+    if (toque) map.dragging[MP.foco || map.getZoom() > MP.base + .2 ? 'enable' : 'disable']();
+    if (MP.d) pintaMapa();
+  });
+}
+const limpaCamadas = () => { Object.values(MP.faz).forEach(l => l.remove()); Object.values(MP.par).forEach(l => l.remove()); MP.faz = {}; MP.par = {}; };
+const paiDe = id => GEO?.pai[id] || id;
+function limitesFaz(id) {
+  const b = L.latLngBounds([]); [id, ...(GEO?.faz[id]?.j || [])].forEach(i => GEO?.faz[i]?.g.forEach(p => b.extend(p[0])));
+  const f = FX[id]; if (!b.isValid() && f?.lat != null) b.extend(L.latLng(f.lat, f.lng).toBounds(3000));
+  return b;
+}
+function mapaTodas(anima = true) {
+  MP.foco = null; const b = L.latLngBounds([]);
+  F.forEach(f => { const x = limitesFaz(f.id); if (x.isValid()) b.extend(x); });
+  if (!b.isValid()) return;
+  MP.base = MP.map.getBoundsZoom(b, false, L.point(28, 28));
+  if (MP.d) textoMapa([]);
+  MP.map.fitBounds(b, {padding: [14, 14], animate: anima});
+}
+function mapaFaz(id) {
+  const b = limitesFaz(paiDe(id)); if (!b.isValid()) return;
+  MP.foco = paiDe(id); MP.map.dragging.enable();
+  const antes = MP.map.getCenter(), z = MP.map.getZoom(); MP.map.fitBounds(b, {padding: [24, 24]});
+  if (z === MP.map.getZoom() && antes.equals(MP.map.getCenter())) pintaMapa(); // já estava enquadrada
+}
+function parcelaDlg(id, p) {
+  const f = FX[id]; if (!f) return;
+  const l = (MP.d.pv[id]?.[p] || []).slice().sort((a, b) => (b.data + (b.hora || '')).localeCompare(a.data + (a.hora || '')));
+  const ncs = todasNC().filter(n => n.v.faz === id && n.x.p === p);
+  $('dlgIn').innerHTML = `<div class="qhead"><h2 style="font-size:22px">Parcela ${esc(p)} · ${esc(f.nome)}</h2><button class="btn alt sm" data-a="fecha">Fechar</button></div>
+  ${l.length ? `<p class="mut">${l.length === 1 ? '1 vistoria' : l.length + ' vistorias'}. Toque para abrir.</p>${l.map(v => { const n = ncs.filter(x => x.v.id === v.id), a = n.filter(x => x.s.st !== 'Resolvida').length; return `<button class="btn alt mpvis" data-a="ver" data-v="${esc(v.id)}"><span><b>${br(v.data)} ${esc(v.hora || '')}</b><br><span class="mut">${esc(v.tipo)} · ${esc(EX[v.fiscal]?.nome || '')} · ${esc(v.parcelas.find(x => x.p === p)?.arr || '')}</span></span><span class="tag ${a ? 'bad' : 'ok'}">${a ? a + ' NC aberta' + (a > 1 ? 's' : '') : n.length ? 'NC resolvida' : 'Conforme'}</span></button>`; }).join('')}` : '<p>Esta parcela ainda não foi vistoriada.</p>'}`;
+  $('dlg').classList.remove('wide'); if (!$('dlg').open) $('dlg').showModal();
+}
+const corPar = (id, p) => !MP.d.pv[id]?.[p] ? null : MP.d.ab.has(id + '|' + p) ? '#ef4444' : '#38bdf8';
+function pintaMapa() {
+  const {map, d} = MP, z = map.getZoom(), vista = map.getBounds();
+  // de longe: fazendas coloridas; de perto (ou na fazenda escolhida): parcelas
+  const ids = new Set(F.map(f => f.id));
+  const abre = id => MP.foco === id || (z >= 13 && vista.intersects(limitesFaz(id)));
+  const abertas = F.filter(f => abre(paiDe(f.id)));
+  const ab = new Set(abertas.map(f => f.id));
+  for (const id in MP.faz) if (!ids.has(id)) { MP.faz[id].remove(); delete MP.faz[id]; }
+  F.forEach(f => {
+    let c = MP.faz[f.id];
+    if (!c) {
+      const g = GEO?.faz[f.id]?.g;
+      if (g) c = L.polygon(g); else if (f.lat != null && f.lng != null) c = L.circleMarker([f.lat, f.lng], {radius: 6}); else return;
+      c.bindTooltip(() => `<b>${esc(f.nome)}</b><br>${esc(f.st || '')}<br>Última visita: ${MP.d.ult[f.id] ? br(MP.d.ult[f.id]) : 'nenhuma'}`, {sticky: true});
+      c.on('click', () => mapaFaz(f.id)); MP.faz[f.id] = c.addTo(map);
+    }
+    const k = d.cor(f); c.setStyle(ab.has(f.id) ? {color: '#fff', weight: 2, opacity: .9, fillColor: '#000', fillOpacity: .12} : {color: '#fff', weight: 1, opacity: .75, fillColor: k, fillOpacity: k === COR_IDADE.x ? .5 : .85});
+  });
+  const quer = {};
+  abertas.forEach(f => { for (const [p, g] of Object.entries(GEO?.faz[f.id]?.p || {})) quer[f.id + '|' + p] = [f.id, p, g]; });
+  for (const k in MP.par) if (!quer[k]) { MP.par[k].remove(); delete MP.par[k]; }
+  for (const k in quer) {
+    const [id, p, g] = quer[k]; let c = MP.par[k];
+    if (!c) {
+      c = MP.par[k] = L.polygon(g).addTo(map);
+      c.bindTooltip(() => { const l = MP.d.pv[id]?.[p]; return `<b>${esc(p)}</b> · ${esc(fname(id))}<br>${l ? l.length + (l.length > 1 ? ' vistorias' : ' vistoria') + ', última em ' + br(l.map(v => v.data).sort().pop()) : 'Ainda não vistoriada'}`; }, {sticky: true});
+      c.on('click', () => parcelaDlg(id, p));
+    }
+    const co = corPar(id, p); c.setStyle(co ? {color: '#fff', weight: 1.5, opacity: 1, fillColor: co, fillOpacity: .72} : {color: '#fff', weight: .8, opacity: .55, fillColor: '#fff', fillOpacity: .06});
+    if (co) c.bringToFront();
+  }
+  nomesMapa(ab); textoMapa(abertas);
+}
+// nomes pequenos, sem um cobrir o outro: primeiro os polos, depois as fazendas maiores, depois as parcelas (vistoriadas antes)
+function nomesMapa(ab) {
+  const {map, pn} = MP, tam = map.getSize(), itens = [];
+  if (!ab.size) { const polos = {}; F.forEach(f => { if (f.lat != null) (polos[f.polo] = polos[f.polo] || []).push(f); });
+    for (const [p, l] of Object.entries(polos)) itens.push({t: p, c: 'polo', w: p.length * 9, h: 17, ll: [Math.max(...l.map(f => limitesFaz(f.id).getNorth())), l.reduce((s, f) => s + f.lng, 0) / l.length], dy: -8}); }
+  F.slice().sort((a, b) => b.area - a.area).forEach(f => { const c = MP.faz[f.id]; if (!c) return;
+    if (ab.has(f.id)) itens.push({t: f.nome, c: 'fz', w: f.nome.length * 6.4, h: 14, ll: [limitesFaz(f.id).getNorth(), limitesFaz(f.id).getCenter().lng], dy: -9});
+    else itens.push({t: f.nome, c: 'fz', w: f.nome.length * 5.6, h: 12, ll: GEO?.faz[f.id]?.c || [f.lat, f.lng], dy: 0}); });
+  Object.entries(MP.par).map(([k, c]) => { const [id, p] = k.split('|'), b = c.getBounds(); return {t: p, c: 'pc', w: p.length * 5.6, h: 11, ll: b.getCenter(), dy: 0, v: !!corPar(id, p), px: map.latLngToLayerPoint(b.getSouthEast()).x - map.latLngToLayerPoint(b.getNorthWest()).x}; })
+    .filter(i => i.v || i.px > i.w).sort((a, b) => b.v - a.v).forEach(i => itens.push(i));
+  const postos = [], html = [];
+  for (const i of itens) {
+    const q = map.latLngToContainerPoint(i.ll), l = map.latLngToLayerPoint(i.ll);
+    if (q.x < 0 || q.y < 0 || q.x > tam.x || q.y > tam.y) continue;
+    const vira = i.c === 'pc' ? [[0, 0]] : [[0, 0], [0, -11], [0, 11], [0, -20], [0, 20], [i.w / 2 + 6, 0], [-i.w / 2 - 6, 0], [i.w / 2, -13], [-i.w / 2, -13], [i.w / 2, 13], [-i.w / 2, 13]];
+    for (const [ox, oy] of vira) {
+      const x = Math.min(Math.max(q.x + ox, i.w / 2 + 2), tam.x - i.w / 2 - 2), y = Math.min(Math.max(q.y + oy + i.dy, i.h / 2 + 2), tam.y - i.h / 2 - 2);
+      const r = [x - i.w / 2, y - i.h / 2, x + i.w / 2, y + i.h / 2];
+      if (postos.some(s => r[0] < s[2] && r[2] > s[0] && r[1] < s[3] && r[3] > s[1])) continue;
+      postos.push(r); html.push(`<span class="${i.c}" style="left:${(l.x + x - q.x).toFixed(0)}px;top:${(l.y + y - q.y).toFixed(0)}px">${esc(i.t)}</span>`); break;
+    }
+  }
+  pn.innerHTML = html.join(''); pn.style.visibility = '';
+}
+function textoMapa(abertas) {
+  const f = MP.foco && FX[MP.foco], perto = abertas.length > 0; if (!$('mpTit')) return;
+  if (f) {
+    const tot = f.p ? f.p.split('|').filter(Boolean) : [], vis = Object.keys(MP.d.pv[f.id] || {}), sem = GEO ? vis.filter(p => !GEO.faz[f.id]?.p[p]) : [];
+    $('mpTit').textContent = `${f.nome}: ${vis.length} de ${tot.length} parcelas vistoriadas`;
+    $('mpNota').innerHTML = sem.length ? 'Vistoriadas sem desenho no mapa: ' + sem.sort().map(p => `<button class="mplk" data-a="mpPar" data-v="${esc(f.id)}|${esc(p)}">${esc(p)}</button>`).join(' ') : '';
+  } else { $('mpTit').textContent = perto ? 'Parcelas vistoriadas' : 'Quando cada fazenda foi visitada pela última vez'; $('mpNota').textContent = !GEO ? 'Contornos das fazendas: aparecem quando houver sinal.' : ''; }
+  $('mpVolta').hidden = !perto; $('mpSel').value = f ? f.id : '';
+  $('mpLeg').innerHTML = perto ? bola('#38bdf8', 'vistoriada, sem NC aberta') + bola('#ef4444', 'com NC aberta') + bola('#fff', 'ainda não vistoriada', 1)
+    : bola(COR_IDADE.v, 'visitada há até 7 dias') + bola(COR_IDADE.a, '8 a 21 dias') + bola(COR_IDADE.r, 'mais de 21 dias') + bola(COR_IDADE.x, 'sem operação');
+}
+// altura do mapa: acompanha a coluna da direita (no celular fica quase quadrado)
+function ajustaMapa() {
+  const b = $('mpBox'), w = b?.closest('.mapw'), lado = w?.nextElementSibling; if (!b || !b.clientWidth) return;
+  let h = b.clientWidth * 1.05;
+  if (lado?.lastElementChild && getComputedStyle(w.parentElement).gridTemplateColumns.split(' ').length > 1) h = lado.lastElementChild.getBoundingClientRect().bottom - lado.getBoundingClientRect().top - (b.getBoundingClientRect().top - w.getBoundingClientRect().top) - ($('mpNota').getBoundingClientRect().bottom - b.getBoundingClientRect().bottom) - 12;
+  h = Math.round(Math.max(360, b.clientWidth * .66, Math.min(b.clientWidth * 1.6, h)));
+  if (Math.abs(h - b.offsetHeight) > 2) b.style.height = h + 'px';
+  if (MP && MP.el.parentNode === b) { const s = MP.map.getSize(); if (Math.abs(s.x - b.clientWidth) > 1 || Math.abs(s.y - h) > 1) { MP.map.invalidateSize({pan: false}); if (MP.d) { if (MP.foco) mapaFaz(MP.foco); else if (!$('mpVolta')?.hidden) pintaMapa(); else mapaTodas(false); } } }
+}
+let mapaT; addEventListener('resize', () => { clearTimeout(mapaT); mapaT = setTimeout(ajustaMapa, 250); });
 const PERIODOS = [["7","Últimos 7 dias"],["30","Últimos 30 dias"],["90","Últimos 90 dias"],["mes","Este mês"],["mesant","Mês passado"],["ano","Este ano"],["12m","Últimos 12 meses"]];
 function periodoPainel() {
   const t = hoje(), k = S.view.pper || "30", m1 = t.slice(0, 7) + "-01";
@@ -862,27 +1032,6 @@ function painelHTML() {
   const ncs = todasNC(); const abertas = ncs.filter(n => n.s.st !== 'Resolvida').length;
   const pend = S.visitas.filter(v => v.sync !== 'enviado').length;
   const conf = tot ? Math.round(100 * ok / tot) : 0;
-  // mapa
-  const ult = {}; enviadas().forEach(v => { if (!ult[v.faz] || ult[v.faz] < v.data) ult[v.faz] = v.data; });
-  const FG = F.filter(f => f.lat != null && f.lng != null); const lats = FG.length ? FG.map(f => f.lat) : [0, 1], lngs = FG.length ? FG.map(f => f.lng) : [0, 1];
-  const [a0, a1, o0, o1] = [Math.min(...lats), Math.max(...lats), Math.min(...lngs), Math.max(...lngs)];
-  const Wd = 640, Hd = Math.round(640 * MAPA_R), P = 30;
-  // projeção Web Mercator (igual à das imagens de satélite), com zoom fracionário para caber no quadro
-  const mx = g => (g + 180) / 360 * 256, my = l => { const s = Math.sin(l * Math.PI / 180); return (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * 256; };
-  const zf = Math.min(13, Math.log2(Math.min((Wd - 2 * P) / Math.max(1e-6, mx(o1) - mx(o0)), (Hd - 2 * P) / Math.max(1e-6, my(a0) - my(a1)))));
-  const k = 2 ** zf, ox = (mx(o0) + mx(o1)) / 2 * k - Wd / 2, oy = (my(a0) + my(a1)) / 2 * k - Hd / 2;
-  const X = g => mx(g) * k - ox, Y = l => my(l) * k - oy;
-  const zt = Math.max(1, Math.min(17, Math.ceil(zf))), ts = 256 * k / 2 ** zt; const tiles = [];
-  if (FG.length) for (let ty = Math.floor(oy / ts); ty <= Math.floor((oy + Hd) / ts); ty++) for (let tx = Math.floor(ox / ts); tx <= Math.floor((ox + Wd) / ts); tx++)
-    if (ty >= 0 && ty < 2 ** zt) tiles.push(`<image href="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${zt}/${ty}/${((tx % 2 ** zt) + 2 ** zt) % 2 ** zt}" x="${(tx * ts - ox).toFixed(1)}" y="${(ty * ts - oy).toFixed(1)}" width="${(ts + 0.6).toFixed(1)}" height="${(ts + 0.6).toFixed(1)}" preserveAspectRatio="none"/>`);
-  const cor = f => { if (!/Produz|Ativa/.test(f.st)) return '#7d8b82'; const u = ult[f.id]; if (!u) return '#f87171'; const d = (pd(t) - pd(u)) / 864e5; return d <= 7 ? '#4ade80' : d <= 21 ? '#fbbf24' : '#f87171'; };
-  const polos = {}; FG.forEach(f => { (polos[f.polo] = polos[f.polo] || []).push(f); });
-  const map = `<svg viewBox="0 0 ${Wd} ${Hd}" role="img" aria-label="Mapa das fazendas por dias desde a última visita">
-    ${tiles.join("")}${tiles.length ? `<rect width="${Wd}" height="${Hd}" fill="#000" opacity=".18"/><text x="${Wd - 6}" y="${Hd - 6}" fill="#fff" opacity=".8" font-size="10" text-anchor="end">Imagens: Esri, Maxar, Earthstar Geographics</text>` : ""}
-    ${Object.entries(polos).map(([p, l]) => { const cx = l.reduce((s, f) => s + X(f.lng), 0) / l.length, cy = Math.min(...l.map(f => Y(f.lat))) - 16; return `<text x="${cx}" y="${Math.max(14, cy)}" fill="#fff" stroke="#0b2e18" stroke-width="3" paint-order="stroke" font-size="14" font-weight="700" text-anchor="middle">${esc(p)}</text>`; }).join('')}
-    ${FG.map(f => `<circle cx="${X(f.lng).toFixed(1)}" cy="${Y(f.lat).toFixed(1)}" r="${(4 + Math.sqrt(f.area) / 9).toFixed(1)}" fill="${cor(f)}" stroke="#0b2e18" stroke-width="2"><title>${esc(f.nome)} · ${esc(f.st)} · última visita ${ult[f.id] ? br(ult[f.id]) : 'nenhuma'}</title></circle>`).join('')}
-  </svg>
-  <div class="row" style="font-size:13px;gap:14px;margin-top:6px"><span><i style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#4ade80"></i> visitada há até 7 dias</span><span><i style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#fbbf24"></i> 8 a 21 dias</span><span><i style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#f87171"></i> mais de 21 dias</span><span><i style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#7d8b82"></i> sem operação</span></div>`;
   const maxF = Math.max(1, ...Object.values(porFis)); const maxC = Math.max(1, ...Object.values(porCat));
   const topArr = Object.entries(porArr).sort((a, b) => b[1] - a[1]).slice(0, 6); const maxA = Math.max(1, ...topArr.map(x => x[1]));
   return `<div class="row" style="justify-content:flex-end;align-items:center;gap:8px;margin:2px 0 4px"><label for="pper" class="mut" style="font-weight:600">Período</label><select class="f" id="pper" style="width:auto;margin:0">${PERIODOS.map(([k, l]) => `<option value="${k}" ${(S.view.pper || '30') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
@@ -895,7 +1044,8 @@ function painelHTML() {
     <div class="kpi"><span class="mut">Planejadas para hoje</span><b>${S.plano.filter(p => p.data === t && !p.extra).length}</b></div>
   </div>
   <div class="dash">
-    <div class="mapw"><b style="font-family:Archivo">Quando cada fazenda foi visitada pela última vez</b>${map}</div>
+    <div class="mapw"><div class="row mptopo"><b id="mpTit" class="grow">Quando cada fazenda foi visitada pela última vez</b><button class="btn alt sm" id="mpVolta" data-a="mpTodas" hidden>← Todas as fazendas</button><select class="f" id="mpSel" aria-label="Ir para a fazenda"><option value="">Ir para a fazenda…</option>${F.slice().sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')).map(f => `<option value="${esc(f.id)}">${esc(f.nome)}</option>`).join('')}</select></div>
+      <div id="mpBox" style="height:${MP?.el.offsetHeight || 460}px"></div><div id="mpLeg" class="row"></div><div id="mpNota"></div></div>
     <div>
       <div class="card bars"><b>Visitas por fiscal</b>${FISC.map(f => `<div class="r"><span>${esc(f.nome)}</span><div><i style="width:${100 * (porFis[f.id] || 0) / maxF}%"></i></div><b>${porFis[f.id] || 0}</b></div>`).join('')}</div>
       <div class="card bars"><b>Não conformidades por categoria</b>${Object.keys(C).map(k => `<div class="r"><span>${C[k]}</span><div><i class="f" style="width:${100 * (porCat[k] || 0) / maxC}%"></i></div><b>${porCat[k] || 0}</b></div>`).join('')}</div>
@@ -1598,6 +1748,8 @@ document.addEventListener('click', async e => {
   else if (a === 'concluir') concluir();
   else if (a === 'sync') sync(true);
   else if (a === 'ver') verVisita(v);
+  else if (a === 'mpTodas') mapaTodas();
+  else if (a === 'mpPar') { const [f, p] = v.split('|'); parcelaDlg(f, p); }
   else if (a === 'relatorio') abrirRel(v, null, b.dataset.de);
   else if (a === 'relArr') abrirRel(RV.vid, v, RV.de);
   else if (a === 'relEnvia') { const bs = [...document.querySelectorAll('[data-a=relEnvia]')]; bs.forEach(x => x.disabled = true); try { await enviarRel(v); } finally { bs.forEach(x => x.disabled = false); } }
@@ -1636,6 +1788,7 @@ document.addEventListener('input', e => {
   if (a === 'parecer' || a === 'nome') refreshFim();
 });
 document.addEventListener('change', async e => {
+  if (e.target.id === 'mpSel') { if (e.target.value) mapaFaz(e.target.value); else mapaTodas(); return; }
   if (e.target.id === 'lnome' && !A) { LG.uid = e.target.value; LG.erro = ''; renderLogin(); return; }
   const el = e.target; const a = el.dataset.a;
   if (el.id === 'vf') { filt.fis = el.value; render(); return; }
