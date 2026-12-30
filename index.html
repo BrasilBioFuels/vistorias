@@ -160,6 +160,15 @@ canvas.sig{width:100%;height:150px;background:#fff;border:1px solid var(--line);
 .kpi b{display:block;font:800 36px Archivo,Inter;line-height:1.1}
 .kpi.hl{background:var(--palm);color:#fff;border-color:var(--palm)}
 .kpi.hl .mut{color:#cfe6d6}
+.atq{margin-top:12px}.atqh{display:flex;flex-wrap:wrap;gap:2px 10px;align-items:baseline;margin-bottom:10px}
+.atqg{display:grid;grid-template-columns:minmax(240px,1fr) 2fr;gap:14px 28px}
+.atqt{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-content:start}.atqt p{grid-column:1/-1;margin:0;font-size:14px}
+.atqt>div{border-radius:12px;padding:12px 14px;border:2px solid}.atqt b{display:block;font:800 36px Archivo,Inter;line-height:1.1}.atqt span{display:block;font-weight:700}.atqt small{font-size:13px;color:var(--mut)}
+.atqt .c{border-color:var(--ok)}.atqt .c b{color:var(--ok)}.atqt .s{border-color:var(--fruit,#d9601a)}.atqt .s b,.atql b.s{color:var(--fruit,#d9601a)}
+.atql{max-height:300px;overflow:auto}.atql>div{display:grid;grid-template-columns:minmax(90px,1.2fr) 2fr 36px 36px;gap:10px;align-items:center;padding:5px 6px 5px 0;border-top:1px solid var(--line)}
+.atql>.h{position:sticky;top:0;background:var(--card);border:0;font-size:13px;font-weight:700;color:var(--mut)}.atql>div>:nth-child(n+3){text-align:right}
+.atqb{display:flex;height:12px;gap:2px}.atqb i{display:block;border-radius:3px}.atqb .c{background:var(--ok)}.atqb .s{background:var(--fruit,#d9601a)}
+@media(max-width:760px){.atqg{grid-template-columns:1fr}}
 .dash{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:16px;margin-top:16px}
 @media(max-width:860px){.dash{grid-template-columns:minmax(0,1fr)}}
 .mapw{background:var(--palm);border-radius:16px;padding:12px;color:#fff}
@@ -1037,6 +1046,17 @@ function periodoPainel() {
   if (k === "12m") return [addD(t, -365), t, "nos últimos 12 meses"];
   return [addD(t, -Number(k)), t, "nos últimos " + k + " dias"];
 }
+// quadro: visitas com e sem atividade, no total e por fazenda
+function ativHTML(vs, rot) {
+  const z = () => ({com: 0, sem: 0, ni: 0, semCorte: 0}), T = z(), pf = {};
+  vs.forEach(v => { const s = sitVisita(v), k = s === 'sem' ? 'sem' : s ? 'com' : 'ni', f = pf[v.faz] = pf[v.faz] || z(); T[k]++; f[k]++; if (s === 'outras') T.semCorte++; });
+  const l = Object.entries(pf).sort((a, b) => b[1].sem - a[1].sem || b[1].com - a[1].com || fname(a[0]).localeCompare(fname(b[0]), 'pt-BR'));
+  const mx = Math.max(1, ...l.map(([, f]) => f.com + f.sem)), pc = n => T.com + T.sem ? Math.round(100 * n / (T.com + T.sem)) + '% das visitas' : '';
+  return `<div class="card atq"><div class="atqh"><b>Visitas com e sem atividade nas fazendas</b><span class="mut">${rot}</span></div>
+  <div class="atqg"><div class="atqt"><div class="c"><b>${T.com}</b><span>com atividade</span><small>${pc(T.com)}</small></div><div class="s"><b>${T.sem}</b><span>sem atividade</span><small>${pc(T.sem)}</small></div>
+    ${T.semCorte ? `<p class="mut">Das visitas com atividade, ${T.semCorte} ${T.semCorte === 1 ? 'estava' : 'estavam'} sem corte ou colheita (só limpeza, poda ou adubação).</p>` : ''}${T.ni ? `<p class="mut">${T.ni} sem essa informação.</p>` : ''}</div>
+  <div class="atql">${l.length ? `<div class="h"><span>Fazenda</span><span></span><span>Com</span><span>Sem</span></div>${l.map(([k, f]) => `<div><span>${esc(fname(k))}</span><span class="atqb"><i class="c" style="width:${100 * f.com / mx}%"></i><i class="s" style="width:${100 * f.sem / mx}%"></i></span><b>${f.com}</b><b class="${f.sem ? 's' : ''}">${f.sem}</b></div>`).join('')}` : '<p class="mut">Nenhuma visita no período.</p>'}</div></div></div>`;
+}
 function painelHTML() {
   const t = hoje(); const [ini, fim, rot] = periodoPainel();
   const vs = enviadas().filter(v => v.data >= ini && v.data <= fim);
@@ -1046,7 +1066,6 @@ function painelHTML() {
   const ader = pl.length ? Math.round(100 * pl.filter(p => p.status === 'realizada').length / pl.length) : 0;
   const ncs = todasNC(); const abertas = ncs.filter(n => n.s.st !== 'Resolvida').length;
   const pend = S.visitas.filter(v => v.sync !== 'enviado').length;
-  const nSem = vs.filter(v => sitVisita(v) === 'sem').length, nOut = vs.filter(v => sitVisita(v) === 'outras').length;
   const conf = tot ? Math.round(100 * ok / tot) : 0;
   const maxF = Math.max(1, ...Object.values(porFis)); const maxC = Math.max(1, ...Object.values(porCat));
   const topArr = Object.entries(porArr).sort((a, b) => b[1] - a[1]).slice(0, 6); const maxA = Math.max(1, ...topArr.map(x => x[1]));
@@ -1054,12 +1073,12 @@ function painelHTML() {
   <h2 style="font-size:clamp(26px,3.4vw,40px);margin:4px 0 14px">${conf}% de conformidade ${rot}, ${abertas} não conformidades em aberto</h2>
   <div class="kpis">
     <div class="kpi hl"><span class="mut">Visitas recebidas</span><b>${vs.length}</b></div>
-    <div class="kpi"><span class="mut">Visitas sem atividade na área</span><b>${nSem}</b><span class="mut">${vs.length ? Math.round(100 * nSem / vs.length) + '% das visitas' : ''}${nOut ? `<br>+ ${nOut} com atividade, mas sem corte` : ''}</span></div>
     <div class="kpi"><span class="mut">Conformidade dos itens</span><b>${conf}%</b></div>
     <div class="kpi"><span class="mut">Aderência à agenda</span><b>${ader}%</b></div>
     <div class="kpi"><span class="mut">Não conformidades abertas</span><b style="color:var(--bad)">${abertas}</b></div>
     <div class="kpi"><span class="mut">Planejadas para hoje</span><b>${S.plano.filter(p => p.data === t && !p.extra).length}</b></div>
   </div>
+  ${ativHTML(vs, rot)}
   <div class="dash">
     <div class="mapw"><div class="row mptopo"><b id="mpTit" class="grow">Quando cada fazenda foi visitada pela última vez</b><button class="btn alt sm" id="mpVolta" data-a="mpTodas" hidden>← Todas as fazendas</button><select class="f" id="mpSel" aria-label="Ir para a fazenda"><option value="">Ir para a fazenda…</option>${F.slice().sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')).map(f => `<option value="${esc(f.id)}">${esc(f.nome)}</option>`).join('')}</select></div>
       <div id="mpBox" style="height:${MP?.el.offsetHeight || 460}px"></div><div id="mpLeg" class="row"></div><div id="mpNota"></div></div>
