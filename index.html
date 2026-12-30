@@ -171,7 +171,7 @@ canvas.sig{width:100%;height:150px;background:#fff;border:1px solid var(--line);
 .mapw{background:var(--palm);border-radius:16px;padding:12px;color:#fff}
 .mptopo{gap:8px}.mptopo b{font-family:Archivo;flex:1 0 100%}.mptopo #mpSel{margin-left:auto;flex:1 1 120px}.mapa path:focus{outline:none}.mapa path:focus-visible{outline:none}.mptopo select.f{width:auto;max-width:190px;padding:6px 10px;min-height:40px;font-size:14px;color:var(--ink)}
 #mpBox{margin-top:8px;border-radius:10px;overflow:hidden;background:#1d3a26;position:relative;z-index:0;isolation:isolate}
-#mpBox .mapa{background:#1d3a26}.mapa{width:100%;height:100%;font:12px/1.35 Inter,system-ui,sans-serif}
+#mpBox .mapa{background:#1d3a26}#mpBox .mapa.claro{background:#f7f8f3}.claro .leaflet-nomes-pane span{color:#16261b;text-shadow:0 0 2px #fff,0 0 2px #fff,0 0 4px #fff}.claro .leaflet-nomes-pane .fz{font-weight:600}.claro .leaflet-nomes-pane line{stroke:#16261b}.mapa{width:100%;height:100%;font:12px/1.35 Inter,system-ui,sans-serif}
 #mpLeg{font-size:13px;gap:6px 14px;margin-top:8px}#mpNota{font-size:13px;margin-top:4px}#mpNota:empty{display:none}
 .mplk{background:none;border:0;color:#fff;text-decoration:underline;padding:4px;min-height:32px}
 .leaflet-nomes-pane span{position:absolute;transform:translate(-50%,-50%);white-space:nowrap;color:#fff;font:600 10px/1.1 Inter,system-ui,sans-serif;text-shadow:0 0 2px #000,0 0 2px #000,0 0 4px #000}
@@ -973,7 +973,7 @@ function pintaMapa() {
       c.bindTooltip(() => `<b>${esc(f.nome)}</b><br>${esc(f.st || '')}<br>Última visita: ${MP.d.ult[f.id] ? br(MP.d.ult[f.id]) : 'nenhuma'}`, {sticky: true});
       c.on('click', () => mapaFaz(f.id)); MP.faz[f.id] = c.addTo(map);
     }
-    const k = d.cor(f); c.setStyle(ab.has(f.id) ? {color: '#fff', weight: 2, opacity: .9, fillColor: '#000', fillOpacity: .12} : {color: '#fff', weight: 1, opacity: .75, fillColor: k, fillOpacity: k === COR_IDADE.x ? .5 : .85});
+    const k = d.cor(f); c.setStyle(ab.has(f.id) ? {color: '#fff', weight: 2, opacity: .9, fillColor: '#000', fillOpacity: .12} : {color: ab.size ? '#fff' : '#34453a', weight: ab.size ? 1 : .8, opacity: .75, fillColor: k, fillOpacity: k === COR_IDADE.x ? .5 : .9});
   });
   const quer = {};
   abertas.forEach(f => { for (const [p, g] of Object.entries(GEO?.faz[f.id]?.p || {})) quer[f.id + '|' + p] = [f.id, p, g]; });
@@ -988,7 +988,7 @@ function pintaMapa() {
     const co = corPar(id, p); c.setStyle(co ? {color: '#fff', weight: 1.5, opacity: 1, fillColor: co, fillOpacity: .72} : {color: '#fff', weight: .8, opacity: .55, fillColor: '#fff', fillOpacity: .06});
     if (co) c.bringToFront();
   }
-  MP.sat.setOpacity(ab.size ? .8 : .4); // de longe o satélite fica apagado; de perto ele ajuda
+  MP.sat.setOpacity(ab.size ? .8 : .3); MP.el.classList.toggle('claro', !ab.size); // de longe o satélite fica apagado sobre fundo claro; de perto ele ajuda
   nomesMapa(ab); textoMapa(abertas);
 }
 // quanto de fazenda há embaixo de um retângulo da tela (desenha os contornos num canvas pequeno e soma)
