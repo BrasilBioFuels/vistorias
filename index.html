@@ -884,7 +884,7 @@ const carregaGeo = () => geoP = geoP || (async () => {
   }
   return GEO = g;
 })();
-const COR_IDADE = {v: '#4ade80', a: '#fbbf24', r: '#f87171', x: '#93a098'};
+const COR_IDADE = {v: '#12a150', a: '#ffa800', r: '#e5231b', x: '#93a098'}, COR_BORDA = {'#12a150': '#08743a', '#ffa800': '#c27400', '#e5231b': '#a8140e', '#93a098': '#5d6b62'};
 function dadosMapa() {
   const t = hoje(), ult = {}, pv = {}, ab = new Set();
   todasNC().forEach(n => { if (n.s.st !== 'Resolvida') ab.add(n.v.faz + '|' + n.x.p); });
@@ -973,7 +973,8 @@ function pintaMapa() {
       c.bindTooltip(() => `<b>${esc(f.nome)}</b><br>${esc(f.st || '')}<br>Última visita: ${MP.d.ult[f.id] ? br(MP.d.ult[f.id]) : 'nenhuma'}`, {sticky: true});
       c.on('click', () => mapaFaz(f.id)); MP.faz[f.id] = c.addTo(map);
     }
-    const k = d.cor(f); c.setStyle(ab.has(f.id) ? {color: '#fff', weight: 2, opacity: .9, fillColor: '#000', fillOpacity: .12} : {color: ab.size ? '#fff' : '#34453a', weight: ab.size ? 1 : .8, opacity: .75, fillColor: k, fillOpacity: k === COR_IDADE.x ? .5 : .9});
+    const k = d.cor(f); c.setStyle(ab.has(f.id) ? {color: '#fff', weight: 2, opacity: .9, fillColor: '#000', fillOpacity: .12} : {color: ab.size ? '#fff' : COR_BORDA[k], weight: ab.size || k !== COR_IDADE.x ? 1 : .7, opacity: k === COR_IDADE.x ? .7 : .9, fillColor: k, fillOpacity: k === COR_IDADE.x ? .4 : 1});
+    if (!ab.size && k !== COR_IDADE.x) c.bringToFront(); // em operação fica por cima e mais forte
   });
   const quer = {};
   abertas.forEach(f => { for (const [p, g] of Object.entries(GEO?.faz[f.id]?.p || {})) quer[f.id + '|' + p] = [f.id, p, g]; });
