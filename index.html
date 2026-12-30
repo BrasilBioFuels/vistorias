@@ -171,11 +171,12 @@ canvas.sig{width:100%;height:150px;background:#fff;border:1px solid var(--line);
 .mapw{background:var(--palm);border-radius:16px;padding:12px;color:#fff}
 .mptopo{gap:8px}.mptopo b{font-family:Archivo;flex:1 0 100%}.mptopo #mpSel{margin-left:auto;flex:1 1 120px}.mapa path:focus{outline:none}.mapa path:focus-visible{outline:none}.mptopo select.f{width:auto;max-width:190px;padding:6px 10px;min-height:40px;font-size:14px;color:var(--ink)}
 #mpBox{margin-top:8px;border-radius:10px;overflow:hidden;background:#1d3a26;position:relative;z-index:0;isolation:isolate}
-.mapa{width:100%;height:100%;background:#1d3a26;font:12px/1.35 Inter,system-ui,sans-serif}
+#mpBox .mapa{background:#1d3a26}.mapa{width:100%;height:100%;font:12px/1.35 Inter,system-ui,sans-serif}
 #mpLeg{font-size:13px;gap:6px 14px;margin-top:8px}#mpNota{font-size:13px;margin-top:4px}#mpNota:empty{display:none}
 .mplk{background:none;border:0;color:#fff;text-decoration:underline;padding:4px;min-height:32px}
 .leaflet-nomes-pane span{position:absolute;transform:translate(-50%,-50%);white-space:nowrap;color:#fff;font:600 10px/1.1 Inter,system-ui,sans-serif;text-shadow:0 0 2px #000,0 0 2px #000,0 0 4px #000}
-.leaflet-nomes-pane .polo{font:800 14px/1.1 Archivo,sans-serif;letter-spacing:.03em}.leaflet-nomes-pane .pc{font-size:9.5px}
+.leaflet-nomes-pane .fz{font-size:9px;font-weight:500}.leaflet-nomes-pane .fz.ab{font-size:11px;font-weight:700}.leaflet-nomes-pane svg{position:absolute;overflow:visible;left:0;top:0;width:1px;height:1px}.leaflet-nomes-pane line{stroke:#fff;stroke-width:.8;opacity:.6}
+.leaflet-nomes-pane .polo{font:800 12px/1.1 Archivo,sans-serif;letter-spacing:.03em;opacity:.85}.leaflet-nomes-pane .pc{font-size:9.5px}
 .mpvis{display:flex;width:100%;justify-content:space-between;align-items:center;gap:10px;text-align:left;margin-bottom:8px;font-weight:400}.mpvis .tag{flex:none}
 .bars .r{display:grid;grid-template-columns:8em minmax(0,1fr) 3em;gap:8px;align-items:center;margin:6px 0;font-size:14px}
 .bars .r div{height:14px;border-radius:7px;background:var(--soft)}
@@ -913,9 +914,9 @@ function criaMapa() {
   const map = L.map(el, {zoomAnimation: false, zoomSnap: .25, zoomDelta: 1, minZoom: 7, maxZoom: 18, trackResize: false, scrollWheelZoom: false, dragging: !toque, zoomControl: false, center: [-2.2, -48.4], zoom: 9});
   map.attributionControl.setPrefix('Leaflet');
   L.control.zoom({zoomInTitle: 'Aproximar', zoomOutTitle: 'Afastar'}).addTo(map);
-  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {maxZoom: 18, maxNativeZoom: 17, attribution: 'Imagens: Esri, Maxar, Earthstar Geographics'}).addTo(map);
+  const sat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {maxZoom: 18, maxNativeZoom: 17, attribution: 'Imagens: Esri, Maxar, Earthstar Geographics'}).addTo(map);
   const pn = map.createPane('nomes'); pn.style.zIndex = 620; pn.style.pointerEvents = 'none';
-  MP = {el, map, pn, toque, foco: null, base: 0, faz: {}, par: {}, visto: false, d: null};
+  MP = {el, map, pn, sat, toque, foco: null, base: 0, faz: {}, par: {}, visto: false, d: null};
   // a roda do mouse só dá zoom depois de clicar no mapa, para não prender a rolagem da página
   map.on('click', () => { if (!toque) map.scrollWheelZoom.enable(); });
   el.addEventListener('mouseleave', () => map.scrollWheelZoom.disable());
@@ -987,31 +988,56 @@ function pintaMapa() {
     const co = corPar(id, p); c.setStyle(co ? {color: '#fff', weight: 1.5, opacity: 1, fillColor: co, fillOpacity: .72} : {color: '#fff', weight: .8, opacity: .55, fillColor: '#fff', fillOpacity: .06});
     if (co) c.bringToFront();
   }
+  MP.sat.setOpacity(ab.size ? .8 : .4); // de longe o satélite fica apagado; de perto ele ajuda
   nomesMapa(ab); textoMapa(abertas);
 }
-// nomes pequenos, sem um cobrir o outro: primeiro os polos, depois as fazendas maiores, depois as parcelas (vistoriadas antes)
+// quanto de fazenda há embaixo de um retângulo da tela (desenha os contornos num canvas pequeno e soma)
+function areaOcupada(tam) {
+  const e = .5, W = Math.ceil(tam.x * e), H = Math.ceil(tam.y * e), cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const g = cv.getContext('2d', {willReadFrequently: true}), px = ll => MP.map.latLngToContainerPoint(ll); g.scale(e, e); g.lineWidth = 3;
+  const pts = {};
+  F.forEach(f => { if (!MP.faz[f.id]) return; const gs = GEO?.faz[f.id]?.g, l = pts[f.id] = [];
+    g.beginPath();
+    if (gs) gs.forEach(p => p.forEach(an => { an.forEach((c, i) => { const q = px(c); l.push(q); i ? g.lineTo(q.x, q.y) : g.moveTo(q.x, q.y); }); g.closePath(); }));
+    else { const q = px([f.lat, f.lng]); l.push(q); g.arc(q.x, q.y, 7, 0, 7); }
+    g.fill('evenodd'); g.stroke(); });
+  const a = g.getImageData(0, 0, W, H).data, S1 = new Uint32Array((W + 1) * (H + 1));
+  for (let y = 0; y < H; y++) for (let x = 0, n = 0; x < W; x++) { n += a[(y * W + x) * 4 + 3] > 60; S1[(y + 1) * (W + 1) + x + 1] = S1[y * (W + 1) + x + 1] + n; }
+  const li = (v, m) => Math.min(Math.max(Math.round(v * e), 0), m);
+  return {pts, soma: r => { const x0 = li(r[0], W), y0 = li(r[1], H), x1 = li(r[2], W), y1 = li(r[3], H), w = W + 1; return S1[y1 * w + x1] - S1[y0 * w + x1] - S1[y1 * w + x0] + S1[y0 * w + x0]; }};
+}
+// posições em volta do ponto, da mais perto para a mais longe
+const VOLTA = [[0, 0]]; for (let d = 6; d <= 84; d += 4) for (let k = 0; k < 16; k++) VOLTA.push([d, k * Math.PI / 8]);
+// nomes pequenos, fora de cima das fazendas e sem um cobrir o outro (o que não cabe aparece ao aproximar): primeiro os polos, depois as fazendas maiores, depois as parcelas (vistoriadas antes)
 function nomesMapa(ab) {
   const {map, pn} = MP, tam = map.getSize(), itens = [];
   if (!ab.size) { const polos = {}; F.forEach(f => { if (f.lat != null) (polos[f.polo] = polos[f.polo] || []).push(f); });
-    for (const [p, l] of Object.entries(polos)) itens.push({t: p, c: 'polo', w: p.length * 9, h: 17, ll: [Math.max(...l.map(f => limitesFaz(f.id).getNorth())), l.reduce((s, f) => s + f.lng, 0) / l.length], dy: -8}); }
+    for (const [p, l] of Object.entries(polos)) itens.push({t: p, c: 'polo', w: p.length * 8, h: 14, ll: [Math.max(...l.map(f => limitesFaz(f.id).getNorth())), l.reduce((s, f) => s + f.lng, 0) / l.length], dy: -8}); }
   F.slice().sort((a, b) => b.area - a.area).forEach(f => { const c = MP.faz[f.id]; if (!c) return;
-    if (ab.has(f.id)) itens.push({t: f.nome, c: 'fz', w: f.nome.length * 6.4, h: 14, ll: [limitesFaz(f.id).getNorth(), limitesFaz(f.id).getCenter().lng], dy: -9});
-    else itens.push({t: f.nome, c: 'fz', w: f.nome.length * 5.6, h: 12, ll: GEO?.faz[f.id]?.c || [f.lat, f.lng], dy: 0}); });
+    if (ab.has(f.id)) itens.push({t: f.nome, c: 'fz ab', w: f.nome.length * 6.8, h: 14, ll: [limitesFaz(f.id).getNorth(), limitesFaz(f.id).getCenter().lng], dy: -9});
+    else itens.push({t: f.nome, c: 'fz', id: f.id, w: f.nome.length * 5.2 + 5, h: 11, ll: GEO?.faz[f.id]?.c || [f.lat, f.lng], dy: 0}); });
   Object.entries(MP.par).map(([k, c]) => { const [id, p] = k.split('|'), b = c.getBounds(); return {t: p, c: 'pc', w: p.length * 5.6, h: 11, ll: b.getCenter(), dy: 0, v: !!corPar(id, p), px: map.latLngToLayerPoint(b.getSouthEast()).x - map.latLngToLayerPoint(b.getNorthWest()).x}; })
     .filter(i => i.v || i.px > i.w).sort((a, b) => b.v - a.v).forEach(i => itens.push(i));
-  const postos = [], html = [];
+  const postos = [[0, 0, 50, 84], [tam.x - 260, tam.y - 18, tam.x, tam.y]], html = [], fios = [], oc = areaOcupada(tam);
   for (const i of itens) {
     const q = map.latLngToContainerPoint(i.ll), l = map.latLngToLayerPoint(i.ll);
     if (q.x < 0 || q.y < 0 || q.x > tam.x || q.y > tam.y) continue;
-    const vira = i.c === 'pc' ? [[0, 0]] : [[0, 0], [0, -11], [0, 11], [0, -20], [0, 20], [i.w / 2 + 6, 0], [-i.w / 2 - 6, 0], [i.w / 2, -13], [-i.w / 2, -13], [i.w / 2, 13], [-i.w / 2, 13]];
+    const fora = i.id || i.c === 'polo'; // nome que não pode ficar em cima de fazenda
+    const vira = fora ? VOLTA.map(([d, a]) => [Math.cos(a) * (d ? d + i.w / 2 * Math.abs(Math.cos(a)) : 0), Math.sin(a) * d]) : i.c === 'pc' ? [[0, 0]] : [[0, 0], [0, -11], [0, 11], [0, -20], [0, 20], [i.w / 2 + 6, 0], [-i.w / 2 - 6, 0], [i.w / 2, -13], [-i.w / 2, -13], [i.w / 2, 13], [-i.w / 2, 13]];
     for (const [ox, oy] of vira) {
       const x = Math.min(Math.max(q.x + ox, i.w / 2 + 2), tam.x - i.w / 2 - 2), y = Math.min(Math.max(q.y + oy + i.dy, i.h / 2 + 2), tam.y - i.h / 2 - 2);
       const r = [x - i.w / 2, y - i.h / 2, x + i.w / 2, y + i.h / 2];
       if (postos.some(s => r[0] < s[2] && r[2] > s[0] && r[1] < s[3] && r[3] > s[1])) continue;
+      if (fora && oc.soma(r)) continue;
+      if (i.id) { // nome afastado da fazenda ganha um fio fino até ela
+        let m = null, md = 1e9; for (const v of oc.pts[i.id]) { const nx = Math.min(Math.max(v.x, r[0]), r[2]), ny = Math.min(Math.max(v.y, r[1]), r[3]), dd = Math.hypot(v.x - nx, v.y - ny); if (dd < md) { md = dd; m = [nx, ny, v.x, v.y]; } }
+        if (md > (tam.x < 480 ? 12 : 42)) continue; // longe demais confunde: melhor sem nome
+        if (md > 9) fios.push(`<line x1="${m[0] + l.x - q.x}" y1="${m[1] + l.y - q.y}" x2="${m[2] + l.x - q.x}" y2="${m[3] + l.y - q.y}"/>`);
+      }
       postos.push(r); html.push(`<span class="${i.c}" style="left:${(l.x + x - q.x).toFixed(0)}px;top:${(l.y + y - q.y).toFixed(0)}px">${esc(i.t)}</span>`); break;
     }
   }
-  pn.innerHTML = html.join(''); pn.style.visibility = '';
+  pn.innerHTML = (fios.length ? `<svg aria-hidden="true">${fios.join('')}</svg>` : '') + html.join(''); pn.style.visibility = '';
 }
 function textoMapa(abertas) {
   const f = MP.foco && FX[MP.foco], perto = abertas.length > 0; if (!$('mpTit')) return;
