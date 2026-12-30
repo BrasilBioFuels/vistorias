@@ -161,14 +161,14 @@ canvas.sig{width:100%;height:150px;background:#fff;border:1px solid var(--line);
 .kpi.hl{background:var(--palm);color:#fff;border-color:var(--palm)}
 .kpi.hl .mut{color:#cfe6d6}
 .atq{margin-top:12px}.atqh{display:flex;flex-wrap:wrap;gap:2px 10px;align-items:baseline;margin-bottom:10px}
-.atqg{display:grid;grid-template-columns:minmax(240px,1fr) 2fr;gap:14px 28px}
 .atqt{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-content:start}.atqt p{grid-column:1/-1;margin:0;font-size:14px}
 .atqt>div{border-radius:12px;padding:12px 14px;border:2px solid}.atqt b{display:block;font:800 36px Archivo,Inter;line-height:1.1}.atqt span{display:block;font-weight:700}.atqt small{font-size:13px;color:var(--mut)}
 .atqt .c{border-color:var(--ok)}.atqt .c b{color:var(--ok)}.atqt .s{border-color:var(--fruit,#d9601a)}.atqt .s b,.atql b.s{color:var(--fruit,#d9601a)}
-.atql{max-height:300px;overflow:auto}.atql>div{display:grid;grid-template-columns:minmax(90px,1.2fr) 2fr 36px 36px;gap:10px;align-items:center;padding:5px 6px 5px 0;border-top:1px solid var(--line)}
-.atql>.h{position:sticky;top:0;background:var(--card);border:0;font-size:13px;font-weight:700;color:var(--mut)}.atql>div>:nth-child(n+3){text-align:right}
-.atqb{display:flex;height:12px;gap:2px}.atqb i{display:block;border-radius:3px}.atqb .c{background:var(--ok)}.atqb .s{background:var(--fruit,#d9601a)}
-@media(max-width:760px){.atqg{grid-template-columns:1fr}}
+.atqd{margin-top:12px;padding:0}.atqd summary{display:flex;align-items:center;gap:4px 12px;min-height:56px;padding:10px 16px;cursor:pointer;list-style:none}.atqd summary::-webkit-details-marker{display:none}
+.atqd summary>span:first-child{flex:1;min-width:0}.atqd summary b,.atqd summary .mut{display:block}.atqd .bt{flex:none;font-weight:700;border:2px solid var(--line);border-radius:10px;padding:7px 12px}.atqd .bt::before{content:'Mostrar ▾'}.atqd[open] .bt::before{content:'Recolher ▴'}
+.atql{display:grid;grid-template-columns:1fr 1fr;gap:14px 28px;padding:2px 16px 14px}.atql h4{margin:0 0 6px;font-size:15px}.atql .c h4{color:var(--ok)}.atql .s h4,.atql .s b{color:var(--fruit,#d9601a)}
+.atql .l{max-height:320px;overflow:auto}.atql .l>div{display:flex;justify-content:space-between;gap:10px;padding:6px 8px 6px 0;border-top:1px solid var(--line)}
+@media(max-width:760px){.atql{grid-template-columns:1fr}}
 .dash{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:16px;margin-top:16px}
 @media(max-width:860px){.dash{grid-template-columns:minmax(0,1fr)}}
 .mapw{background:var(--palm);border-radius:16px;padding:12px;color:#fff}
@@ -1046,16 +1046,21 @@ function periodoPainel() {
   if (k === "12m") return [addD(t, -365), t, "nos últimos 12 meses"];
   return [addD(t, -Number(k)), t, "nos últimos " + k + " dias"];
 }
-// quadro: visitas com e sem atividade, no total e por fazenda
+// quadro: visitas com e sem atividade; as fazendas ficam num segundo quadro, que começa recolhido
+let atqAberto = false;
+document.addEventListener('toggle', e => { if (e.target.id === 'atqFaz') atqAberto = e.target.open; }, true);
 function ativHTML(vs, rot) {
   const z = () => ({com: 0, sem: 0, ni: 0, semCorte: 0}), T = z(), pf = {};
   vs.forEach(v => { const s = sitVisita(v), k = s === 'sem' ? 'sem' : s ? 'com' : 'ni', f = pf[v.faz] = pf[v.faz] || z(); T[k]++; f[k]++; if (s === 'outras') T.semCorte++; });
-  const l = Object.entries(pf).sort((a, b) => b[1].sem - a[1].sem || b[1].com - a[1].com || fname(a[0]).localeCompare(fname(b[0]), 'pt-BR'));
-  const mx = Math.max(1, ...l.map(([, f]) => f.com + f.sem)), pc = n => T.com + T.sem ? Math.round(100 * n / (T.com + T.sem)) + '% das visitas' : '';
+  const pc = n => T.com + T.sem ? Math.round(100 * n / (T.com + T.sem)) + '% das visitas' : '';
+  const de = k => Object.entries(pf).filter(([, f]) => f[k]).sort((a, b) => b[1][k] - a[1][k] || fname(a[0]).localeCompare(fname(b[0]), 'pt-BR'));
+  const com = de('com'), sem = de('sem'), nv = n => n + (n === 1 ? ' visita' : ' visitas');
+  const col = (cl, tit, l, k) => `<div class="${cl}"><h4>${tit} (${l.length})</h4><div class="l">${l.length ? l.map(([id, f]) => `<div><span>${esc(fname(id))}</span><b>${nv(f[k])}</b></div>`).join('') : '<p class="mut">Nenhuma no período.</p>'}</div></div>`;
   return `<div class="card atq"><div class="atqh"><b>Visitas com e sem atividade nas fazendas</b><span class="mut">${rot}</span></div>
-  <div class="atqg"><div class="atqt"><div class="c"><b>${T.com}</b><span>com atividade</span><small>${pc(T.com)}</small></div><div class="s"><b>${T.sem}</b><span>sem atividade</span><small>${pc(T.sem)}</small></div>
-    ${T.semCorte ? `<p class="mut">Das visitas com atividade, ${T.semCorte} ${T.semCorte === 1 ? 'estava' : 'estavam'} sem corte ou colheita (só limpeza, poda ou adubação).</p>` : ''}${T.ni ? `<p class="mut">${T.ni} sem essa informação.</p>` : ''}</div>
-  <div class="atql">${l.length ? `<div class="h"><span>Fazenda</span><span></span><span>Com</span><span>Sem</span></div>${l.map(([k, f]) => `<div><span>${esc(fname(k))}</span><span class="atqb"><i class="c" style="width:${100 * f.com / mx}%"></i><i class="s" style="width:${100 * f.sem / mx}%"></i></span><b>${f.com}</b><b class="${f.sem ? 's' : ''}">${f.sem}</b></div>`).join('')}` : '<p class="mut">Nenhuma visita no período.</p>'}</div></div></div>`;
+  <div class="atqt"><div class="c"><b>${T.com}</b><span>com atividade</span><small>${pc(T.com)}</small></div><div class="s"><b>${T.sem}</b><span>sem atividade</span><small>${pc(T.sem)}</small></div>
+    ${T.semCorte ? `<p class="mut">Das visitas com atividade, ${T.semCorte} ${T.semCorte === 1 ? 'estava' : 'estavam'} sem corte ou colheita (só limpeza, poda ou adubação).</p>` : ''}${T.ni ? `<p class="mut">${T.ni} sem essa informação.</p>` : ''}</div></div>
+  <details class="card atqd" id="atqFaz"${atqAberto ? ' open' : ''}><summary><span><b>Fazendas com e sem atividade</b><span class="mut">${com.length} com, ${sem.length} sem</span></span><span class="bt"></span></summary>
+  <div class="atql">${col('c', 'Com atividade', com, 'com')}${col('s', 'Sem atividade', sem, 'sem')}</div></details>`;
 }
 function painelHTML() {
   const t = hoje(); const [ini, fim, rot] = periodoPainel();
