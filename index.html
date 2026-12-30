@@ -80,6 +80,8 @@ nav.top button.on{background:var(--palm);color:#fff;border-color:var(--palm)}
 .q .ref{font-size:13px;color:var(--mut)}
 .sn{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
 .sn button{min-height:52px;border-radius:12px;border:2px solid var(--line);background:var(--bg);font-weight:800;font-size:17px}
+.sn.q4{grid-template-columns:repeat(4,1fr);gap:6px}
+.sn.q4 button{padding-left:2px;padding-right:2px;font-size:clamp(14px,4vw,17px)}
 .sn button.S.on{background:var(--ok);border-color:var(--ok);color:#fff}
 .sn button.N.on{background:var(--bad);border-color:var(--bad);color:#fff}
 .sn button.NA.on,.sn button.lv.on{background:var(--mut);border-color:var(--mut);color:#fff}
@@ -228,7 +230,7 @@ function setCadastro(fz, eq) {
 }
 const RL = {'CC-01':'1.108,09','MJ-02':'186,72'};
 const C = {seg:'Segurança e trabalho', amb:'Ambiental', agr:'Gestão agrícola', vig:'Vigilância e bens', op:'Controle operacional', cff:'Corte e carreamento de CFF'};
-// tipo: sn (Sim é conforme), neg (Sim é problema, pede quantidade), nivel (Boa/Regular/Ruim), snt (sim/não + quais), cx (caixas)
+// tipo: sn (Sim é conforme), neg (Sim é problema, pede quantidade), nivel (Boa/Regular/Ruim; na:1 inclui NA), snt (sim/não + quais), cx (caixas)
 const ITENS = [
   {n:1, c:'seg', t:'Ausência de condições de trabalho análogas à escravidão nas frentes de operação.', r:'Cl. 8.2', k:'sn'},
   {n:2, c:'seg', t:'Ausência de trabalhadores menores de idade (trabalho infantil).', r:'Cl. 8.2 / 9.10', k:'sn', d:'Verificar visualmente; se desconfiar, anotar para checar.'},
@@ -249,7 +251,7 @@ const ITENS = [
   {n:17, c:'cff', t:'Atividades na parcela no dia', k:'atv', d:'Marque todas as que estão acontecendo.', cst:1},
   {n:18, c:'cff', t:'Disponibilidade de caixas', k:'sn', cst:1},
   {n:19, c:'cff', t:'Caixas no campo (itens 19 a 21)', k:'cx', d:'Quantidade e número das caixas.', cst:1},
-  {n:22, c:'cff', t:'Qualidade do corte', k:'nivel', cst:1}
+  {n:22, c:'cff', t:'Qualidade do corte', k:'nivel', cst:1, na:1}
 ];
 const itensDe = tipo => tipo === 'mensal' ? ITENS : ITENS.filter(i => i.cst);
 // Dados da fazenda: valem para a fazenda toda, respondidos uma vez por visita, antes das parcelas (mensal e constante)
@@ -714,7 +716,7 @@ function wizardHTML() {
       let ctl = '';
       if (it.k === 'sn' || it.k === 'snt') ctl = `<div class="sn">${['S','N','NA'].map(v => `<button class="${v} ${a.v === v ? 'on' : ''}" data-a="resp" data-n="${it.n}" data-v="${v}">${v === 'S' ? 'Sim' : v === 'N' ? 'Não' : 'NA'}</button>`).join('')}</div>`;
       if (it.k === 'neg') ctl = `<div class="sn"><button class="bad ${a.v === 'S' ? 'on' : ''}" data-a="resp" data-n="${it.n}" data-v="S">Tem</button><button class="good ${a.v === 'N' ? 'on' : ''}" data-a="resp" data-n="${it.n}" data-v="N">Não tem</button><button class="NA ${a.v === 'NA' ? 'on' : ''}" data-a="resp" data-n="${it.n}" data-v="NA">NA</button></div>${a.v === 'S' ? `<label class="l" for="q${it.n}">Quantidade observada</label><input type="number" inputmode="numeric" id="q${it.n}" data-a="qtd" data-n="${it.n}" value="${esc(a.q ?? '')}">` : ''}`;
-      if (it.k === 'nivel') ctl = `<div class="sn">${[['Boa','good'],['Regular','lv'],['Ruim','bad']].map(([v, c]) => `<button class="${c} ${a.v === v ? 'on' : ''}" data-a="resp" data-n="${it.n}" data-v="${v}">${v}</button>`).join('')}</div>`;
+      if (it.k === 'nivel') ctl = `<div class="sn${it.na ? ' q4' : ''}">${[['Boa','good'],['Regular','lv'],['Ruim','bad'], ...(it.na ? [['NA','NA']] : [])].map(([v, c]) => `<button class="${c} ${a.v === v ? 'on' : ''}" data-a="resp" data-n="${it.n}" data-v="${v}">${v}</button>`).join('')}</div>`;
       if (it.k === 'snt' && a.v === 'S') ctl += `<label class="l" for="t${it.n}">Quais atividades?</label><input type="text" id="t${it.n}" data-a="txt" data-n="${it.n}" value="${esc(a.t || '')}">`;
       if (it.k === 'atv') { const sel = a.atv || []; ctl = `<div class="atv" role="group" aria-label="Atividades">${ATV.map((t, i) => `<button class="${ATVX.includes(t) ? 'x' : ''} ${sel.includes(t) ? 'on' : ''}" aria-pressed="${sel.includes(t)}" data-a="atv" data-v="${i}">${sel.includes(t) ? '✓ ' : ''}${t}</button>`).join('')}</div>`; }
       if (it.k === 'cx') {
