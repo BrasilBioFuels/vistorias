@@ -283,14 +283,15 @@ function opBanner(f) {
   return `<div class="opb"><div class="opf">Fazenda <b>${esc(f.nome)}</b></div>${l.map(linha).join('')}</div>`;
 }
 const fname = id => FX[id]?.nome || id;
-const isNC = (it, a) => {
-  if (!a || !a.v) return false;
+// r = respostas da parcela. Sem corte/colheita no dia (item 17), falta de caixas (item 18) não se aplica
+const isNC = (it, a, r) => {
+  if (!a || !a.v || naoAplica(it, a, r)) return false;
   if (it.k === 'sn' || it.k === 'snt') return a.v === 'N';
   if (it.k === 'neg') return a.v === 'S';
   if (it.k === 'nivel') return a.v === 'Ruim';
   return false;
 };
-const answered = a => a && a.v && a.v !== 'NA';
+const answered = (it, a, r) => a && a.v && a.v !== 'NA' && !naoAplica(it, a, r);
 // caixas (itens 18 a 21): item 18 diz se há caixas; item 19 guarda quantidade e número de cada caixa por tipo
 const TCX = [['cheia','Cheias'],['vazia','Vazias'],['enchendo','Enchendo'],['outros','Outros']];
 const MAXCX = 50;
@@ -309,6 +310,17 @@ function cxFalta(r) {
 const ATV = ['Corte e carreamento', 'Limpeza', 'Poda', 'Adubação', 'Nenhuma atividade programada', 'Aguardando volta de ciclo'];
 const ATVX = ATV.slice(4);
 const atvDe = a => a?.atv?.length ? a.atv : (a?.t ? [a.t] : []);
+// situação da área: 'corte' (há corte/colheita), 'outras' (só limpeza, poda, adubação), 'sem' (nenhuma atividade), '' (não informado)
+function sitArea(r) {
+  const a = r?.[17], l = atvDe(a);
+  if (!l.length) return a?.v === 'N' ? 'sem' : '';
+  if (l.every(x => ATVX.includes(x))) return 'sem';
+  return l.some(x => !ATVX.includes(x) && /corte|colh|carrea/i.test(x)) ? 'corte' : 'outras';
+}
+const naoAplica = (it, a, r) => it.n === 18 && a?.v === 'N' && ['outras', 'sem'].includes(sitArea(r));
+// da visita toda: vale a parcela com mais atividade; se faltar resposta em alguma, fica como não informado
+function sitVisita(v) { const l = v.parcelas.map(x => sitArea(v.resp[x.p])); return l.includes('corte') ? 'corte' : l.includes('') ? '' : l.includes('outras') ? 'outras' : l.length ? 'sem' : ''; }
+const SITA = {corte: 'Com corte/colheita', outras: 'Com atividade, sem corte/colheita', sem: 'Sem atividade', '': 'Não informado'};
 const faltaItem = (it, r) => it.k === 'cx' ? cxFalta(r) : it.k === 'atv' ? (r?.[it.n]?.atv?.length ? null : 'Marcar ao menos uma atividade') : (r?.[it.n]?.v ? null : 'Sem resposta');
 const toast = m => { document.querySelectorAll('.toast').forEach(x => x.remove()); const t = document.createElement('div'); t.className = 'toast'; t.textContent = m; document.body.append(t); setTimeout(() => t.remove(), 2600); };
 
@@ -439,7 +451,7 @@ const modo = () => !gestor() ? 'campo' : !opera() ? 'gestao' : (S.modo || 'gesta
 let W = null; // assistente de visita do fiscal
 let fTab = 'agenda';
 let gTab = 'painel';
-let filt = {faz:'', fis:'', tipo:'', q:''};
+let filt = {faz:'', fis:'', tipo:'', q:'', atv:''};
 
 async function abrirEstado() {
   const g = await idb('kv', 'readonly', s => s.get('estado-' + A.user)).catch(() => null);
@@ -731,7 +743,8 @@ function wizardHTML() {
             ${q ? `<div class="cxn">${Array.from({length: q}, (_, i) => `<label class="cxb"><span>Caixa ${i + 1}</span><input type="text" inputmode="numeric" id="cxn-${k}-${i}" data-a="cxnum" data-v="${k}" data-i="${i}" placeholder="Nº" value="${esc(n[i] ?? '')}"></label>`).join('')}</div>` : ''}</div>`; }).join('')}`;
         }
       }
-      const nc = isNC(it, a);
+      const nc = isNC(it, a, r);
+      if (naoAplica(it, a, r)) ctl += '<p class="mut" style="margin:8px 0 0">Sem corte ou colheita no dia: não conta como não conformidade.</p>';
       const obs = `<div class="${nc ? 'nc' : ''}">${nc ? '<p style="margin:10px 0 4px;color:var(--bad);font-weight:600">Não conformidade: descreva e fotografe</p>' : ''}
         <div class="row" style="margin-top:8px"><label class="foto">Foto<input type="file" accept="image/*" capture="environment" multiple data-a="foto" data-n="${it.n}"></label>
         <input type="text" class="grow" style="min-height:44px" id="o${it.n}" data-a="obs" data-n="${it.n}" placeholder="${nc ? 'Descreva o que viu (obrigatório)' : 'Observação (opcional)'}" value="${esc(a.obs || '')}"></div>
@@ -765,7 +778,7 @@ function pendencias() {
   W.sel.forEach((x, pi) => its.forEach(it => {
     const a = W.resp[x.p]?.[it.n]; const m = faltaItem(it, W.resp[x.p]);
     if (m) { falt++; pend.push({pi, p: x.p, it, tipo: 'falta', m: it.k === 'cx' || it.k === 'atv' ? m : ''}); }
-    if (isNC(it, a)) { ncs++; if (!a.obs) pend.push({pi, p: x.p, it, tipo: 'obs'}); }
+    if (isNC(it, a, W.resp[x.p])) { ncs++; if (!a.obs) pend.push({pi, p: x.p, it, tipo: 'obs'}); }
   }));
   pend.sort((a, b) => (a.tipo === 'obs' ? 0 : 1) - (b.tipo === 'obs' ? 0 : 1) || a.pi - b.pi || a.it.n - b.it.n);
   const df = dfFalta(W.df); falt += df.length;
@@ -807,7 +820,7 @@ function initSig() {
   });
 }
 function saveDraft() { S.rascunho = W; save(); }
-function ncCount(v) { let n = 0; v.parcelas.forEach(x => itensDe(v.tipo).forEach(it => { if (isNC(it, v.resp[x.p]?.[it.n])) n++; })); return n; }
+function ncCount(v) { let n = 0; v.parcelas.forEach(x => itensDe(v.tipo).forEach(it => { if (isNC(it, v.resp[x.p]?.[it.n], v.resp[x.p])) n++; })); return n; }
 function fotoComprimir(file) {
   return new Promise(res => {
     const im = new Image(); const url = URL.createObjectURL(file);
@@ -820,7 +833,7 @@ function fotoComprimir(file) {
 function enviadas() { return S.visitas.filter(v => v.sync === 'enviado'); }
 function todasNC() {
   const out = [];
-  for (const v of enviadas()) for (const x of v.parcelas) for (const it of itensDe(v.tipo)) { const a = v.resp[x.p]?.[it.n]; if (isNC(it, a)) { const id = v.id + '|' + x.p + '|' + it.n; out.push({id, v, x, it, a, s: {st:'Aberta', resp:'', prazo:addD(v.data, 15), nota:'', acoes:'', fim:null, evid:'', fotos:[], ...(S.nc[id] || {})}}); } }
+  for (const v of enviadas()) for (const x of v.parcelas) for (const it of itensDe(v.tipo)) { const a = v.resp[x.p]?.[it.n]; if (isNC(it, a, v.resp[x.p])) { const id = v.id + '|' + x.p + '|' + it.n; out.push({id, v, x, it, a, s: {st:'Aberta', resp:'', prazo:addD(v.data, 15), nota:'', acoes:'', fim:null, evid:'', fotos:[], ...(S.nc[id] || {})}}); } }
   return out.sort((a, b) => b.v.data.localeCompare(a.v.data));
 }
 function renderGestao() {
@@ -1028,11 +1041,12 @@ function painelHTML() {
   const t = hoje(); const [ini, fim, rot] = periodoPainel();
   const vs = enviadas().filter(v => v.data >= ini && v.data <= fim);
   let ok = 0, tot = 0; const porCat = {}; const porFis = {}; const porArr = {};
-  vs.forEach(v => { porFis[v.fiscal] = (porFis[v.fiscal] || 0) + 1; v.parcelas.forEach(x => itensDe(v.tipo).forEach(it => { const a = v.resp[x.p]?.[it.n]; if (it.k === 'cx' || !answered(a)) return; tot++; const nc = isNC(it, a); if (!nc) ok++; else { porCat[it.c] = (porCat[it.c] || 0) + 1; porArr[x.arr] = (porArr[x.arr] || 0) + 1; } })); });
+  vs.forEach(v => { porFis[v.fiscal] = (porFis[v.fiscal] || 0) + 1; v.parcelas.forEach(x => itensDe(v.tipo).forEach(it => { const a = v.resp[x.p]?.[it.n]; if (it.k === 'cx' || !answered(it, a, v.resp[x.p])) return; tot++; const nc = isNC(it, a, v.resp[x.p]); if (!nc) ok++; else { porCat[it.c] = (porCat[it.c] || 0) + 1; porArr[x.arr] = (porArr[x.arr] || 0) + 1; } })); });
   const pl = S.plano.filter(p => p.data < t && p.data >= ini && p.data <= fim);
   const ader = pl.length ? Math.round(100 * pl.filter(p => p.status === 'realizada').length / pl.length) : 0;
   const ncs = todasNC(); const abertas = ncs.filter(n => n.s.st !== 'Resolvida').length;
   const pend = S.visitas.filter(v => v.sync !== 'enviado').length;
+  const nSem = vs.filter(v => sitVisita(v) === 'sem').length, nOut = vs.filter(v => sitVisita(v) === 'outras').length;
   const conf = tot ? Math.round(100 * ok / tot) : 0;
   const maxF = Math.max(1, ...Object.values(porFis)); const maxC = Math.max(1, ...Object.values(porCat));
   const topArr = Object.entries(porArr).sort((a, b) => b[1] - a[1]).slice(0, 6); const maxA = Math.max(1, ...topArr.map(x => x[1]));
@@ -1040,6 +1054,7 @@ function painelHTML() {
   <h2 style="font-size:clamp(26px,3.4vw,40px);margin:4px 0 14px">${conf}% de conformidade ${rot}, ${abertas} não conformidades em aberto</h2>
   <div class="kpis">
     <div class="kpi hl"><span class="mut">Visitas recebidas</span><b>${vs.length}</b></div>
+    <div class="kpi"><span class="mut">Visitas sem atividade na área</span><b>${nSem}</b><span class="mut">${vs.length ? Math.round(100 * nSem / vs.length) + '% das visitas' : ''}${nOut ? `<br>+ ${nOut} com atividade, mas sem corte` : ''}</span></div>
     <div class="kpi"><span class="mut">Conformidade dos itens</span><b>${conf}%</b></div>
     <div class="kpi"><span class="mut">Aderência à agenda</span><b>${ader}%</b></div>
     <div class="kpi"><span class="mut">Não conformidades abertas</span><b style="color:var(--bad)">${abertas}</b></div>
@@ -1059,13 +1074,15 @@ function visitasHTML() {
   let l = enviadas().slice().sort((a, b) => (b.data + b.hora).localeCompare(a.data + a.hora));
   if (filt.fis) l = l.filter(v => v.fiscal === filt.fis);
   if (filt.tipo) l = l.filter(v => v.tipo === filt.tipo);
+  if (filt.atv) l = l.filter(v => sitVisita(v) === filt.atv);
   if (filt.q) { const q = filt.q.toLowerCase(); l = l.filter(v => fname(v.faz).toLowerCase().includes(q) || v.parcelas.some(x => x.p.toLowerCase().includes(q) || x.arr.toLowerCase().includes(q))); }
   return `<div class="row" style="margin-bottom:12px"><input type="search" id="vq" class="grow" style="max-width:360px" placeholder="Fazenda, parcela ou arrendatário" value="${esc(filt.q)}">
     <select class="f" id="vf" style="width:auto"><option value="">Todos os fiscais</option>${FISC.map(f => `<option value="${f.id}" ${filt.fis === f.id ? 'selected' : ''}>${esc(f.nome)}</option>`).join('')}</select>
     <select class="f" id="vt" style="width:auto"><option value="">Mensal e constante</option><option value="mensal" ${filt.tipo === 'mensal' ? 'selected' : ''}>Mensal</option><option value="constante" ${filt.tipo === 'constante' ? 'selected' : ''}>Constante</option></select>
+    <select class="f" id="va" style="width:auto" aria-label="Atividade na área"><option value="">Com e sem atividade</option>${['corte', 'outras', 'sem'].map(k => `<option value="${k}" ${filt.atv === k ? 'selected' : ''}>${SITA[k]}</option>`).join('')}</select>
     <span class="mut">${l.length} visita(s)</span></div>
   <div class="card scroll" style="padding:4px 8px"><table class="stack"><thead><tr><th>Data</th><th>Fazenda</th><th>Parcelas</th><th>Arrendatário</th><th>Tipo</th><th>Fiscal</th><th>Não conf.</th><th>Relatório</th></tr></thead><tbody>
-  ${l.slice(0, 120).map(v => { const n = ncCount(v); return `<tr class="cl" data-a="ver" data-v="${v.id}"><td>${br(v.data)} ${esc(v.hora)}</td><td><b>${esc(fname(v.faz))}</b></td><td>${v.parcelas.map(x => esc(x.p)).join(', ')}</td><td>${[...new Set(v.parcelas.map(x => x.arr))].map(esc).join('; ')}</td><td>${v.tipo}</td><td>${esc(EX[v.fiscal]?.nome)}</td><td>${n ? `<span class="tag bad">${n}</span>` : '<span class="tag ok">0</span>'}</td><td>${(() => { const e = new Set((v.envios || []).filter(x => x.canal !== 'pdf').map(x => x.arr)), t = arrsDe(v).length; return e.size >= t ? '<span class="tag ok">Enviado</span>' : e.size ? `<span class="tag warn">${e.size} de ${t}</span>` : '<span class="mut">-</span>'; })()}</td></tr>`; }).join('')}
+  ${l.slice(0, 120).map(v => { const n = ncCount(v); return `<tr class="cl" data-a="ver" data-v="${v.id}"><td>${br(v.data)} ${esc(v.hora)}</td><td><b>${esc(fname(v.faz))}</b></td><td>${v.parcelas.map(x => esc(x.p)).join(', ')}</td><td>${[...new Set(v.parcelas.map(x => x.arr))].map(esc).join('; ')}</td><td>${v.tipo}${sitVisita(v) === 'sem' ? '<br><span class="tag">Sem atividade</span>' : ''}</td><td>${esc(EX[v.fiscal]?.nome)}</td><td>${n ? `<span class="tag bad">${n}</span>` : '<span class="tag ok">0</span>'}</td><td>${(() => { const e = new Set((v.envios || []).filter(x => x.canal !== 'pdf').map(x => x.arr)), t = arrsDe(v).length; return e.size >= t ? '<span class="tag ok">Enviado</span>' : e.size ? `<span class="tag warn">${e.size} de ${t}</span>` : '<span class="mut">-</span>'; })()}</td></tr>`; }).join('')}
   </tbody></table></div>`;
 }
 function verVisita(id) {
@@ -1077,7 +1094,7 @@ function verVisita(id) {
   <p class="mut">${br(v.data)} ${esc(v.hora)} · checklist ${v.tipo} · ${esc(EX[v.fiscal]?.nome)}${v.plano ? ' · planejada' : ' · extra'}${v.gps ? ` · <a href="https://www.google.com/maps?q=${v.gps.lat},${v.gps.lng}" target="_blank" rel="noopener">local no mapa</a>` : ''}</p>
   ${v.df && DFQ.some(([k]) => v.df[k] !== undefined && v.df[k] !== "") ? `<h3 style="font-size:17px;margin:14px 0 4px">Dados da fazenda</h3><table><tbody>${DFQ.map(([k, , , l]) => `<tr><td>${esc(l)}</td><td style="white-space:nowrap"><b>${esc(v.df[k] ?? "-")}</b></td></tr>`).join("")}</tbody></table>` : ""}
   ${v.parcelas.map(x => `<h3 style="font-size:17px;margin:14px 0 4px">Parcela ${esc(x.p)} <span class="mut">· ${esc(x.arr)}</span></h3>
-    <table><tbody>${its.map(it => { const a = v.resp[x.p]?.[it.n] || {}; const nc = isNC(it, a); const val = it.k === 'cx' ? (a.cx ? (TCX.every(([k]) => !(+a.cx[k]?.q)) ? 'Sem caixas' : TCX.filter(([k]) => +a.cx[k]?.q).map(([k, l]) => l + ' ' + a.cx[k].q + (nums(a.cx[k].n).length ? ': nº ' + nums(a.cx[k].n).join(', ') : '')).join(' · ')) : '-') : ((RESP(it, a) || '-') + (it.k === 'neg' && a.v === 'S' && a.q ? ': ' + a.q : '')); return `<tr><td style="width:2.5em">${it.n}</td><td>${esc(it.t.replace('{rl}', 'reserva legal'))}${a.obs ? `<div class="mut">${esc(a.obs)}</div>` : ''}${a.t ? `<div class="mut">${esc(a.t)}</div>` : ''}${a.fotos?.length ? `<div class="thumbs">${a.fotos.map(s => `<img ${SRC(s)} alt="">`).join('')}</div>` : ''}</td><td style="white-space:nowrap"><span class="tag ${nc ? 'bad' : 'ok'}">${esc(val)}</span></td></tr>`; }).join('')}</tbody></table>`).join('')}
+    <table><tbody>${its.map(it => { const a = v.resp[x.p]?.[it.n] || {}; const nc = isNC(it, a, v.resp[x.p]), nap = naoAplica(it, a, v.resp[x.p]); const val = it.k === 'cx' ? (a.cx ? (TCX.every(([k]) => !(+a.cx[k]?.q)) ? 'Sem caixas' : TCX.filter(([k]) => +a.cx[k]?.q).map(([k, l]) => l + ' ' + a.cx[k].q + (nums(a.cx[k].n).length ? ': nº ' + nums(a.cx[k].n).join(', ') : '')).join(' · ')) : '-') : ((RESP(it, a) || '-') + (it.k === 'neg' && a.v === 'S' && a.q ? ': ' + a.q : '')); return `<tr><td style="width:2.5em">${it.n}</td><td>${esc(it.t.replace('{rl}', 'reserva legal'))}${a.obs ? `<div class="mut">${esc(a.obs)}</div>` : ''}${a.t ? `<div class="mut">${esc(a.t)}</div>` : ''}${nap ? '<div class="mut">Não se aplica: sem corte ou colheita no dia.</div>' : ''}${a.fotos?.length ? `<div class="thumbs">${a.fotos.map(s => `<img ${SRC(s)} alt="">`).join('')}</div>` : ''}</td><td style="white-space:nowrap"><span class="tag ${nc ? 'bad' : 'ok'}">${esc(val)}</span></td></tr>`; }).join('')}</tbody></table>`).join('')}
   <h3 style="font-size:17px;margin:14px 0 4px">Parecer do fiscal</h3><p>${esc(v.parecer || '-')}</p>
   <div class="row">${v.ass?.fiscal ? `<div><div class="mut">Fiscal</div><img ${SRC(v.ass.fiscal)} alt="assinatura do fiscal" style="height:70px;background:#fff;border-radius:8px"></div>` : ''}${v.ass?.arr ? `<div><div class="mut">Arrendatário ${esc(v.nomes?.arr || '')}</div><img ${SRC(v.ass.arr)} alt="assinatura do arrendatário" style="height:70px;background:#fff;border-radius:8px"></div>` : ''}</div>`;
   $('dlg').classList.remove('wide'); if (!$('dlg').open) $('dlg').showModal();
@@ -1380,9 +1397,10 @@ function modeloRel(v, arr) {
     const r = v.resp[x.p] || {};
     const rows = its.map(it => {
       const a = r[it.n] || {};
-      const sit = it.k === 'atv' ? 'info' : it.k === 'cx' ? (r[18]?.v === 'NA' ? 'na' : 'info') : !a.v ? 'sr' : a.v === 'NA' ? 'na' : isNC(it, a) ? 'nc' : 'ok';
-      const res = it.k === 'cx' ? (r[18]?.v === 'NA' ? 'Não se aplica' : cxTexto(a)) : it.k === 'atv' ? (atvDe(a).join(', ') || '-') : (RESP(it, a) || 'Sem resposta') + (it.k === 'neg' && a.v === 'S' && a.q ? ' (' + a.q + ')' : '');
-      return {n: it.n, cat: C[it.c], texto: it.t.replace('{rl}', RL[v.faz] ? RL[v.faz] + ' ha' : 'área conforme contrato'), res, sit, obs: a.obs || '', fotos: a.fotos || []};
+      const nap = naoAplica(it, a, r);
+      const sit = it.k === 'atv' ? 'info' : it.k === 'cx' ? (r[18]?.v === 'NA' ? 'na' : 'info') : !a.v ? 'sr' : a.v === 'NA' || nap ? 'na' : isNC(it, a, r) ? 'nc' : 'ok';
+      const res = it.k === 'cx' ? (r[18]?.v === 'NA' ? 'Não se aplica' : cxTexto(a)) : it.k === 'atv' ? (atvDe(a).join(', ') || '-') : (RESP(it, a) || 'Sem resposta') + (it.k === 'neg' && a.v === 'S' && a.q ? ' (' + a.q + ')' : '') + (nap ? ' (sem corte ou colheita no dia)' : '');
+      return {n: it.n, nap, cat: C[it.c], texto: it.t.replace('{rl}', RL[v.faz] ? RL[v.faz] + ' ha' : 'área conforme contrato'), res, sit, obs: a.obs || '', fotos: a.fotos || []};
     });
     return {p: x.p, rows, atv: atvDe(r[17]).join(', ')};
   });
@@ -1403,7 +1421,7 @@ function relPreviewHTML(m) {
   <h4>1. Pontos que precisam de correção</h4>
   ${m.ncs.length ? m.ncs.map(r => `<div class="rpc"><b>${r.n}. ${esc(r.texto)}</b><div class="rpm">Parcela ${esc(r.p)} · ${esc(r.cat)} · Resposta: ${esc(r.res)}</div><p><b>Comentário do fiscal:</b> ${esc(r.obs || '-')}</p>${fotos(r.fotos)}</div>`).join('') : '<p class="rpok">Nenhuma não conformidade encontrada nesta vistoria.</p>'}
   <h4>2. Checklist completo</h4>
-  ${m.parcelas.map(pp => { let lc = ''; return `<div class="rpp">Parcela ${esc(pp.p)}</div><table class="rpt"><thead><tr><th>Nº</th><th>Item</th><th>Resultado</th><th>Comentário do fiscal</th></tr></thead><tbody>${pp.rows.map(r => (r.cat !== lc ? (lc = r.cat, `<tr class="cat"><td colspan="4">${esc(r.cat)}</td></tr>`) : '') + `<tr><td>${r.n}</td><td>${esc(r.texto)}</td><td class="${r.sit}">${r.sit === 'info' ? esc(r.res) : esc(SITL[r.sit]) + (r.sit === 'nc' || r.sit === 'ok' ? `<span class="rpr">${esc(r.res)}</span>` : '')}</td><td>${esc(r.obs)}${r.fotos.length ? ` <i>[${r.fotos.length} foto${r.fotos.length > 1 ? 's' : ''}]</i>` : ''}</td></tr>`).join('')}</tbody></table>`; }).join('')}
+  ${m.parcelas.map(pp => { let lc = ''; return `<div class="rpp">Parcela ${esc(pp.p)}</div><table class="rpt"><thead><tr><th>Nº</th><th>Item</th><th>Resultado</th><th>Comentário do fiscal</th></tr></thead><tbody>${pp.rows.map(r => (r.cat !== lc ? (lc = r.cat, `<tr class="cat"><td colspan="4">${esc(r.cat)}</td></tr>`) : '') + `<tr><td>${r.n}</td><td>${esc(r.texto)}</td><td class="${r.sit}">${r.sit === 'info' ? esc(r.res) : esc(SITL[r.sit]) + (r.sit === 'nc' || r.sit === 'ok' || r.nap ? `<span class="rpr">${esc(r.res)}</span>` : '')}</td><td>${esc(r.obs)}${r.fotos.length ? ` <i>[${r.fotos.length} foto${r.fotos.length > 1 ? 's' : ''}]</i>` : ''}</td></tr>`).join('')}</tbody></table>`; }).join('')}
   ${m.outras.length ? `<h4>3. Outros registros fotográficos</h4>${m.outras.map(r => fotos(r.fotos, 'Parcela ' + r.p + ' · ' + r.n + '. ' + r.texto + (r.obs ? ' — ' + r.obs : ''))).join('')}` : ''}
   <h4>${m.outras.length ? 4 : 3}. Parecer do fiscal</h4><p>${esc(m.parecer || '-')}</p>
   <div class="rpa"><div>${m.assF ? `<img ${SRC(m.assF)} alt="">` : '<i></i>'}<span>Fiscal: ${esc(m.fiscal)}</span></div><div>${m.ausente ? '<i></i><span>Arrendatário não estava presente na vistoria</span>' : `${m.assA ? `<img ${SRC(m.assA)} alt="">` : '<i></i>'}<span>Pelo arrendatário: ${esc(m.nomeA || '-')}</span>`}</div></div>
@@ -1469,7 +1487,7 @@ async function gerarPDF(m) {
     let lc = ''; const body = [];
     for (const r of pp.rows) {
       if (r.cat !== lc) { lc = r.cat; body.push([{content: r.cat, colSpan: 4, styles: {fillColor: SOFT, fontStyle: 'bold', textColor: PALM}}]); }
-      const row = [String(r.n), r.texto, r.sit === 'info' ? r.res : SITL[r.sit] + (r.sit === 'nc' || r.sit === 'ok' ? '\n' + r.res : ''), r.obs + (r.fotos.length ? (r.obs ? ' ' : '') + '[' + r.fotos.length + ' foto' + (r.fotos.length > 1 ? 's' : '') + ']' : '')];
+      const row = [String(r.n), r.texto, r.sit === 'info' ? r.res : SITL[r.sit] + (r.sit === 'nc' || r.sit === 'ok' || r.nap ? '\n' + r.res : ''), r.obs + (r.fotos.length ? (r.obs ? ' ' : '') + '[' + r.fotos.length + ' foto' + (r.fotos.length > 1 ? 's' : '') + ']' : '')];
       row._sit = r.sit; body.push(row);
     }
     doc.autoTable({startY: y, margin: {left: M, right: M, top: M + 2, bottom: 297 - BOT}, head: [['Nº', 'Item', 'Resultado', 'Comentário do fiscal']], body, theme: 'grid', rowPageBreak: 'avoid',
@@ -1567,9 +1585,9 @@ function relDados() {
   const ncs = todasNC().filter(n => ids.has(n.v.id));
   return {r, vs, pl, ncs};
 }
-const ESTADO = (it, a) => it.k === 'cx' ? '' : it.k === 'atv' ? (atvDe(a).length ? 'Informado' : 'Sem resposta') : !a?.v ? 'Sem resposta' : a.v === 'NA' ? 'Não se aplica' : isNC(it, a) ? 'Não conforme' : 'Conforme';
+const ESTADO = (it, a, r) => it.k === 'cx' ? '' : it.k === 'atv' ? (atvDe(a).length ? 'Informado' : 'Sem resposta') : !a?.v ? 'Sem resposta' : a.v === 'NA' || naoAplica(it, a, r) ? 'Não se aplica' : isNC(it, a, r) ? 'Não conforme' : 'Conforme';
 const RESP = (it, a) => it.k === 'atv' ? atvDe(a).join(', ') : !a?.v ? '' : it.k === 'neg' ? (a.v === 'S' ? 'Tem' : a.v === 'N' ? 'Não tem' : 'NA') : it.k === 'nivel' ? a.v : a.v === 'S' ? 'Sim' : a.v === 'N' ? 'Não' : 'NA';
-function conf(v) { let ok = 0, tot = 0; v.parcelas.forEach(x => itensDe(v.tipo).forEach(it => { const a = v.resp[x.p]?.[it.n]; if (it.k === 'cx' || !answered(a)) return; tot++; if (!isNC(it, a)) ok++; })); return {ok, tot}; }
+function conf(v) { let ok = 0, tot = 0; v.parcelas.forEach(x => itensDe(v.tipo).forEach(it => { const a = v.resp[x.p]?.[it.n]; if (it.k === 'cx' || !answered(it, a, v.resp[x.p])) return; tot++; if (!isNC(it, a, v.resp[x.p])) ok++; })); return {ok, tot}; }
 function relHTML() {
   const {r, vs, pl, ncs} = relDados();
   const nResp = vs.reduce((s, v) => s + v.parcelas.length * itensDe(v.tipo).length, 0);
@@ -1630,20 +1648,20 @@ async function gerarExcel() {
   const resumo = [
     ['Relatório de vistorias das fazendas'], [],
     ['Período', br(r.de) + ' a ' + br(r.ate)], ['Fiscal', r.fis ? fis(r.fis) : 'Todos'], ['Fazenda', r.faz ? fname(r.faz) : 'Todas'], ['Checklist', r.tipo || 'Mensal e constante'], ['Gerado em', new Date().toLocaleString('pt-BR')], [],
-    ['Visitas recebidas', vs.length], ['Parcelas visitadas', vs.reduce((s, v) => s + v.parcelas.length, 0)], ['Itens avaliados (sem NA)', tot], ['Conformidade (%)', pct(ok, tot)], ['Não conformidades', ncs.length], ['Não conformidades em aberto', ncs.filter(n => n.s.st !== 'Resolvida').length],
+    ['Visitas recebidas', vs.length], ['Visitas sem atividade na área', vs.filter(v => sitVisita(v) === 'sem').length], ['Visitas com atividade, sem corte/colheita', vs.filter(v => sitVisita(v) === 'outras').length], ['Parcelas visitadas', vs.reduce((s, v) => s + v.parcelas.length, 0)], ['Itens avaliados (sem NA)', tot], ['Conformidade (%)', pct(ok, tot)], ['Não conformidades', ncs.length], ['Não conformidades em aberto', ncs.filter(n => n.s.st !== 'Resolvida').length],
     ['Visitas planejadas', pl.filter(p => !p.extra).length], ['Planejadas realizadas', pl.filter(p => !p.extra && p.status === 'realizada').length], ['Não realizadas', pl.filter(p => p.status === 'nao').length], ['Visitas extras', pl.filter(p => p.extra).length], [],
     ['Por fazenda'], ['Fazenda', 'Polo', 'Visitas', 'Parcelas', 'Não conformidades', 'Conformidade (%)'],
     ...Object.entries(porF).sort((a, b) => fname(a[0]).localeCompare(fname(b[0]))).map(([k, a]) => [fname(k), polo(k), a.v, a.p, a.n, pct(a.ok, a.tot)]), [],
     ['Por fiscal'], ['Fiscal', 'Visitas', 'Não conformidades', 'Conformidade (%)'],
     ...Object.entries(porP).map(([k, b]) => [fis(k), b.v, b.n, pct(b.ok, b.tot)])
   ];
-  const visitas = [['Data', 'Hora', 'Fiscal', 'Polo', 'Fazenda', 'Checklist', 'Origem', 'Parcelas', 'Arrendatário(s)', 'Atividades', ...DFQ.map(q => q[3]), 'Itens avaliados', 'Não conformidades', 'Conformidade (%)', 'Parecer do fiscal', 'Assinou pelo arrendatário', 'Enviada em'],
-    ...vs.map(v => { const c = conf(v); return [D(v.data), v.hora, fis(v.fiscal), polo(v.faz), fname(v.faz), v.tipo, v.plano ? 'Planejada' : 'Extra', v.parcelas.map(x => x.p).join(', '), [...new Set(v.parcelas.map(x => x.arr))].join('; '), v.parcelas.map(x => x.p + ': ' + (atvDe(v.resp[x.p]?.[17]).join(', ') || '-')).join(' | '), ...DFQ.map(([k]) => v.df?.[k] ?? ""), c.tot, ncCount(v), pct(c.ok, c.tot), v.parecer || '', v.nomes?.arr || '', v.enviadoEm || '']; })];
+  const visitas = [['Data', 'Hora', 'Fiscal', 'Polo', 'Fazenda', 'Checklist', 'Origem', 'Parcelas', 'Arrendatário(s)', 'Atividades', 'Situação da área', ...DFQ.map(q => q[3]), 'Itens avaliados', 'Não conformidades', 'Conformidade (%)', 'Parecer do fiscal', 'Assinou pelo arrendatário', 'Enviada em'],
+    ...vs.map(v => { const c = conf(v); return [D(v.data), v.hora, fis(v.fiscal), polo(v.faz), fname(v.faz), v.tipo, v.plano ? 'Planejada' : 'Extra', v.parcelas.map(x => x.p).join(', '), [...new Set(v.parcelas.map(x => x.arr))].join('; '), v.parcelas.map(x => x.p + ': ' + (atvDe(v.resp[x.p]?.[17]).join(', ') || '-')).join(' | '), SITA[sitVisita(v)], ...DFQ.map(([k]) => v.df?.[k] ?? ""), c.tot, ncCount(v), pct(c.ok, c.tot), v.parecer || '', v.nomes?.arr || '', v.enviadoEm || '']; })];
   const respostas = [['Data', 'Fiscal', 'Polo', 'Fazenda', 'Parcela', 'Arrendatário', 'Checklist', 'Nº item', 'Categoria', 'Item', 'Ref. contratual', 'Resposta', 'Situação', 'Quantidade', 'Atividades', 'Observação', 'Fotos']];
   const caixas = [['Data', 'Fiscal', 'Fazenda', 'Parcela', 'Arrendatário', 'Tipo de caixa', 'Ordem', 'Nº da caixa']];
   vs.forEach(v => v.parcelas.forEach(x => itensDe(v.tipo).forEach(it => {
     const a = v.resp[x.p]?.[it.n] || {};
-    let resp = RESP(it, a), est = ESTADO(it, a);
+    let resp = RESP(it, a), est = ESTADO(it, a, v.resp[x.p]);
     if (it.k === 'cx') { const d = v.resp[x.p]?.[18]?.v; resp = !a.cx ? '' : TCX.every(([k]) => !(+a.cx[k]?.q)) ? 'Sem caixas' : TCX.filter(([k]) => +a.cx[k]?.q).map(([k, l]) => l + ' ' + a.cx[k].q).join(' · '); est = d === 'NA' ? 'Não se aplica' : cxFalta(v.resp[x.p]) ? 'Incompleto' : 'Informado';
       TCX.forEach(([k, l]) => nums(a.cx?.[k]?.n).forEach((n, i) => caixas.push([D(v.data), fis(v.fiscal), fname(v.faz), x.p, x.arr, l, i + 1, n]))); }
     respostas.push([D(v.data), fis(v.fiscal), polo(v.faz), fname(v.faz), x.p, x.arr, v.tipo, it.n, C[it.c], it.t.replace('{rl}', RL[v.faz] ? RL[v.faz] + ' ha' : 'conforme contrato'), it.r || '', resp, est, a.q !== undefined && a.q !== '' ? +a.q : '', it.k === 'atv' ? atvDe(a).join(', ') : a.t || '', a.obs || '', a.fotos?.length || 0]);
@@ -1660,8 +1678,8 @@ async function gerarExcel() {
     if (filtro && aoa.length > 1) ws['!autofilter'] = {ref: X.utils.encode_range({s: {r: 0, c: 0}, e: {r: aoa.length - 1, c: aoa[0].length - 1}})};
     X.utils.book_append_sheet(wb, ws, nome);
   };
-  add('Resumo', resumo, [30, 26, 10, 10, 18, 16], false);
-  add("Visitas", visitas, [11, 7, 16, 11, 22, 11, 10, 22, 34, 34, 14, 16, 18, 12, 10, 10, 12, 40, 22, 18], true);
+  add('Resumo', resumo, [40, 26, 10, 10, 18, 16], false);
+  add("Visitas", visitas, [11, 7, 16, 11, 22, 11, 10, 22, 34, 34, 30, 14, 16, 18, 12, 10, 10, 12, 40, 22, 18], true);
   add('Respostas', respostas, [11, 16, 11, 22, 9, 34, 11, 8, 24, 60, 16, 12, 14, 10, 24, 40, 6], true);
   add('Caixas', caixas, [11, 16, 22, 9, 34, 12, 7, 12], true);
   add('Não conformidades', naoconf, [11, 16, 11, 22, 9, 34, 8, 24, 60, 10, 40, 15, 14, 22, 11, 9, 50, 12, 50, 10], true);
@@ -1800,6 +1818,7 @@ document.addEventListener('change', async e => {
   const RF = {rde: 'de', rate: 'ate', rfi: 'fis', rfz: 'faz', rtp: 'tipo'};
   if (RF[el.id]) { const r = relFiltro(); r[RF[el.id]] = el.value; if (r.de > r.ate) { if (el.id === 'rde') r.ate = r.de; else r.de = r.ate; } save(); render(); return; }
   if (el.id === 'vt') { filt.tipo = el.value; render(); return; }
+  if (el.id === 'va') { filt.atv = el.value; render(); return; }
   if (el.id === 'ncst') { S.view.ncst = el.value; save(); render(); return; }
   if (a === 'ncst') { const cur = S.nc[el.dataset.v] || {st:'Aberta', resp:'', prazo:hoje(), nota:''}; cur.st = el.value; S.nc[el.dataset.v] = cur; filaPoe({op: 'nc', chave: 'nc:' + el.dataset.v, row: {chave: el.dataset.v, st: cur.st, resp: cur.resp || '', prazo: cur.prazo || null, nota: cur.nota || ''}}); toast('Situação atualizada'); return; }
   if (a === 'arr') { W.sel[+el.dataset.v].arr = el.value; saveDraft(); render(); return; }
